@@ -165,10 +165,9 @@
     pill.id = 'ds-role-pill';
     pill.className = 'ds-role-pill';
     var role = getRole(state.current);
-    pill.innerHTML = role.emoji + ' ' + role.name;
     pill.onclick = openPanel;
-    pill.style.cssText = 'position:fixed;left:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 152px);z-index:30;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:5px 12px;font-size:12px;color:#c9c9cf;cursor:pointer;font-family:inherit;-webkit-tap-highlight-color:transparent;white-space:nowrap';
     document.body.appendChild(pill);
+    updatePill();
   }
 
   function openPanel() {
@@ -176,14 +175,16 @@
     var panel = document.createElement('div');
     panel.id = 'ds-role-panel';
     panel.className = 'ds-role-panel';
-    var html = '<div class="ds-role-header">更换角色</div>';
+    var html = '<div class="ds-role-header"><span class="ds-role-header-title">选择角色</span><button class="ds-role-x" type="button">✕</button></div>';
+    html += '<div class="ds-role-list">';
     Object.keys(ROLES).forEach(function (k) {
       var r = ROLES[k];
       html += '<div class="ds-role-item' + (k === state.current ? ' active' : '') + '" data-role="' + k + '">' +
-        '<span class="ds-role-emoji">' + r.emoji + '</span><span class="ds-role-name">' + r.name + '</span>' +
-        '<span class="ds-role-sub">' + (r.sub || '') + '</span></div>';
+        '<span class="ds-role-emoji">' + r.emoji + '</span>' +
+        '<span class="ds-role-txt"><span class="ds-role-name">' + r.name + '</span><span class="ds-role-sub">' + (r.sub || '') + '</span></span>' +
+        '<span class="ds-role-check">✓</span></div>';
     });
-    html += '<div class="ds-role-close">取消</div>';
+    html += '</div>';
     panel.innerHTML = html;
     document.body.appendChild(panel);
     panel.addEventListener('click', function (ev) {
@@ -197,6 +198,7 @@
       }
       closePanel();
     });
+    panel.querySelector('.ds-role-x').addEventListener('click', closePanel);
     document.addEventListener('click', outsideClose, true);
     setTimeout(function () { document.addEventListener('click', outsideClose); }, 50);
   }
@@ -216,25 +218,38 @@
 
   function updatePill() {
     var pill = document.getElementById('ds-role-pill');
-    if (pill) {
-      var r = getRole(state.current);
-      pill.innerHTML = r.emoji + ' ' + r.name;
-    }
+    if (!pill) return;
+    var r = getRole(state.current);
+    pill.innerHTML = '<span class="ds-pill-emoji">' + r.emoji + '</span><span class="ds-pill-name">' + r.name + '</span><span class="ds-pill-chev">⌄</span>';
   }
 
   /* ---- 样式 ---- */
   var css = [
-    '.ds-role-panel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 120px);width:min(92vw,360px);max-height:70vh;overflow:auto;background:#232329;border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.45);z-index:9999;padding:6px;font-family:inherit}',
-    '.ds-role-header{padding:10px 12px 6px;font-size:13px;color:#999}',
-    '.ds-role-item{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:10px;cursor:pointer}',
-    '.ds-role-item:hover{background:rgba(255,255,255,.06)}',
-    '.ds-role-item.active{background:rgba(63,133,245,.18)}',
-    '.ds-role-emoji{font-size:20px}',
-    '.ds-role-name{font-size:15px;color:#eee}',
-    '.ds-role-sub{font-size:12px;color:#888;flex:1;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}',
-    '.ds-role-close{padding:11px 12px;text-align:center;color:#888;border-top:1px solid rgba(255,255,255,.08);margin-top:4px;cursor:pointer;font-size:14px}',
-    '#ds-role-pill:hover{color:#bbb}'
-  ].join('\\n');
+    '#ds-role-pill{position:fixed;left:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 152px);z-index:60;display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.07);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:6px 13px;font-size:13px;color:#e6e6ea;cursor:pointer;font-family:inherit;-webkit-tap-highlight-color:transparent;white-space:nowrap;transition:background .15s,border-color .15s}',
+    '#ds-role-pill:hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.24)}',
+    '#ds-role-pill .ds-pill-emoji{font-size:15px}',
+    '#ds-role-pill .ds-pill-name{font-weight:500;letter-spacing:.01em}',
+    '#ds-role-pill .ds-pill-chev{font-size:11px;color:rgba(255,255,255,.4);line-height:1;margin-top:-2px}',
+    '#ds-role-badge{font-size:12.5px;color:#8f8f8f;margin-top:8px;letter-spacing:.02em}',
+    '#ds-role-panel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);max-width:420px;width:calc(100% - 32px);background:rgba(30,30,36,.86);backdrop-filter:blur(24px) saturate(1.3);-webkit-backdrop-filter:blur(24px) saturate(1.3);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:10px;z-index:9999;box-shadow:0 20px 60px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);animation:dsRoleIn .18s cubic-bezier(.2,.8,.3,1)}',
+    '@keyframes dsRoleIn{from{opacity:0;transform:translateX(-50%) translateY(10px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}',
+    '#ds-role-panel .ds-role-header{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 10px}',
+    '#ds-role-panel .ds-role-header-title{font-size:13px;color:#8f8f8f;font-weight:500;letter-spacing:.02em}',
+    '#ds-role-panel .ds-role-x{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border:none;background:rgba(255,255,255,.06);border-radius:9px;color:#8f8f8f;font-size:13px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s,color .12s}',
+    '#ds-role-panel .ds-role-x:hover{background:rgba(255,255,255,.14);color:#fff}',
+    '#ds-role-panel .ds-role-list{display:flex;flex-direction:column;gap:4px;max-height:56vh;overflow-y:auto}',
+    '#ds-role-panel .ds-role-item{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:12px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s;border:1px solid transparent}',
+    '#ds-role-panel .ds-role-item:hover{background:rgba(255,255,255,.05)}',
+    '#ds-role-panel .ds-role-item.active{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16)}',
+    '#ds-role-panel .ds-role-emoji{font-size:20px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:rgba(255,255,255,.06);border-radius:10px}',
+    '#ds-role-panel .ds-role-item.active .ds-role-emoji{background:rgba(255,255,255,.12)}',
+    '#ds-role-panel .ds-role-txt{flex:1;display:flex;flex-direction:column;gap:1px;min-width:0}',
+    '#ds-role-panel .ds-role-name{font-size:14.5px;color:#dcdce0;font-weight:500}',
+    '#ds-role-panel .ds-role-item.active .ds-role-name{color:#fff;font-weight:600}',
+    '#ds-role-panel .ds-role-sub{font-size:12px;color:#7c7c82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '#ds-role-panel .ds-role-check{font-size:13px;color:#4c8bf5;width:16px;text-align:center;opacity:0;flex-shrink:0}',
+    '#ds-role-panel .ds-role-item.active .ds-role-check{opacity:1}'
+  ].join('\n');
   var style = document.createElement('style');
   style.textContent = css;
   document.head.appendChild(style);
