@@ -491,6 +491,7 @@
     '.ds-pset-md{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right;opacity:.55;color:inherit}',
     '.ds-pset-ok{color:#3fae73;font-weight:600}',
     '.ds-pset-test{font-size:11px;opacity:.55;padding:2px 6px;border-radius:6px;border:1px solid rgba(128,128,128,.35);margin-left:4px;flex:0 0 auto}',
+    '.ds-pset-edit{font-size:12px;opacity:.55;padding:1px 5px;margin-left:2px;flex:0 0 auto}',
     '.ds-pset-md.good{color:#3fae73!important;opacity:1;font-size:11px}',
     '.ds-pset-md.err{color:#d9534f!important;opacity:1;font-size:11px}',
     '.ds-pset-del{opacity:.45;padding:0 4px;color:inherit}',
@@ -547,11 +548,18 @@
     var rows = '';
     ps.forEach(function (p) {
       var on = p.id === act.id;
-      var md = on ? (p.id === 'deepseek' ? curModel() : (providerModel(p.id) || curModel())) : ((p.models && p.models[0]) || (p.type === 'deepseek' ? 'deepseek-flash' : ''));
+      var md;
+      if (on) {
+        md = p.id === 'deepseek' ? curModel() : (providerModel(p.id) || curModel());
+        if (p.models && p.models.length && md && p.models.indexOf(md) < 0) md = p.models[0];
+      } else {
+        md = (p.models && p.models[0]) || (p.type === 'deepseek' ? 'deepseek-flash' : '');
+      }
       rows += '<div class="ds-pset-row" data-pid="' + p.id + '">' +
         '<span class="ds-pset-nm">' + (p.demo ? '🧪 ' : '') + esc(p.name) + '</span>' +
         '<span class="ds-pset-md" data-out="' + p.id + '">' + esc(md || '') + '</span>' +
         '<span class="ds-pset-test" data-test="' + p.id + '">测试</span>' +
+        (!p.builtin && !p.demo ? '<span class="ds-pset-edit" data-edit="' + p.id + '">✎</span>' : '') +
         (on ? '<span class="ds-pset-ok">✓</span>' : '') +
         (!p.builtin && !p.demo ? '<span class="ds-pset-del" data-del="' + p.id + '">✕</span>' : '') +
         '</div>';
@@ -607,6 +615,7 @@
   function bindSettings(el) {
     el.addEventListener('click', function (e) {
       var t = e.target;
+      var f = el.querySelector('.ds-pset-form');
       var del = t.closest ? t.closest('[data-del]') : null;
       if (del) {
         e.preventDefault(); e.stopPropagation();
@@ -622,11 +631,32 @@
       }
       var tb = t.closest ? t.closest('[data-test]') : null;
       if (tb) { e.preventDefault(); e.stopPropagation(); testProvider(tb.getAttribute('data-test'), tb.parentElement); return; }
+      var ed = t.closest ? t.closest('[data-edit]') : null;
+      if (ed) {
+        e.preventDefault(); e.stopPropagation();
+        var eid = ed.getAttribute('data-edit');
+        var ep = loadProviders().filter(function (x) { return x.id === eid; })[0];
+        if (!ep) return;
+        el._editing = eid;
+        f.classList.add('show');
+        f.querySelector('[data-f="name"]').value = ep.name || '';
+        f.querySelector('[data-f="base"]').value = ep.base || '';
+        f.querySelector('[data-f="key"]').value = ep.key || '';
+        f.querySelector('[data-f="models"]').value = (ep.models || []).join(', ');
+        var sb = f.querySelector('.ds-pset-save'); if (sb) sb.textContent = '更新';
+        try { f.scrollIntoView({ block: 'nearest' }); } catch (x) {}
+        return;
+      }
       var row = t.closest ? t.closest('[data-pid]') : null;
       if (row) { e.preventDefault(); e.stopPropagation(); switchTo(row.getAttribute('data-pid')); return; }
-      var f = el.querySelector('.ds-pset-form');
-      if (t.closest('.ds-pset-add')) { e.preventDefault(); f.classList.add('show'); var i = f.querySelector('input'); if (i) setTimeout(function () { try { i.focus(); } catch (x) {} }, 60); return; }
-      if (t.closest('.ds-pset-cancel')) { e.preventDefault(); f.classList.remove('show'); return; }
+      if (t.closest('.ds-pset-add')) {
+        e.preventDefault(); el._editing = null; f.classList.add('show');
+        ['name', 'base', 'key', 'models'].forEach(function (k) { var x = f.querySelector('[data-f="' + k + '"]'); if (x) x.value = ''; });
+        var sb0 = f.querySelector('.ds-pset-save'); if (sb0) sb0.textContent = '保存';
+        var i = f.querySelector('input'); if (i) setTimeout(function () { try { i.focus(); } catch (x) {} }, 60);
+        return;
+      }
+      if (t.closest('.ds-pset-cancel')) { e.preventDefault(); el._editing = null; f.classList.remove('show'); var sb1 = f.querySelector('.ds-pset-save'); if (sb1) sb1.textContent = '保存'; return; }
       if (t.closest('.ds-pset-save')) {
         e.preventDefault();
         function val(k) { var x = f.querySelector('[data-f="' + k + '"]'); return x ? (x.value || '').trim() : ''; }
@@ -635,14 +665,42 @@
         if (!/^https?:\/\//i.test(base)) { alert('Base 需要以 http:// 或 https:// 开头'); return; }
         if (!key) { alert('请填写 API Key'); return; }
         if (!mlist.length) { alert('请至少填一个模型 ID'); return; }
-        var id = 'p' + Date.now();
         var arr = loadProviders();
+        var editing = el._editing;
+        if (editing && arr.some(function (x) { return x.id === editing; })) {
+          arr = arr.map(function (x) {
+            if (x.id !== editing) return x;
+            return { id: x.id, name: name, base: base.replace(/\/+$/, ''), key: key, models: mlist, type: x.type || 'openai' };
+          });
+          saveProviders(arr);
+          if (activeId() === editing) {
+            var cur = curModel();
+            if (mlist.indexOf(cur) < 0) {
+              localStorage.setItem(KEY_MODEL, mlist[0]);
+              try { localStorage.setItem(KEY_MODEL + ':' + editing, mlist[0]); } catch (eM) {}
+              if (window.__dsModel) { try { window.__dsModel.set(mlist[0]); } catch (eM2) {} }
+            }
+          }
+          el._editing = null;
+          f.classList.remove('show');
+          renderSettings();
+          return;
+        }
+        var id = 'p' + Date.now();
         arr.push({ id: id, name: name, base: base.replace(/\/+$/, ''), key: key, models: mlist, type: 'openai' });
         saveProviders(arr);
         f.classList.remove('show');
         switchTo(id);
       }
     });
+  }
+  function normalizeModel() {
+    var p = activeProvider();
+    if (!p || p.type === 'deepseek' || !p.models || !p.models.length) return;
+    var m = curModel();
+    if (m && p.models.indexOf(m) >= 0) return;
+    localStorage.setItem(KEY_MODEL, p.models[0]);
+    if (window.__dsModel) { try { window.__dsModel.set(p.models[0]); } catch (e) {} }
   }
   function mountSettings() {
     var scheduled = false;
@@ -669,7 +727,7 @@
     inject();
   }
 
-  function boot() { mountSettings(); }
+  function boot() { normalizeModel(); mountSettings(); }
   if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot);
 
   window.__dsProvider = {
