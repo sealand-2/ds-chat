@@ -230,6 +230,7 @@
 
   /* ---------- fetch 包裹（位于 roles 之内、model-switch2 之外） ---------- */
   var of = window.fetch;
+  try { window.__dsOrigFetch = of; } catch (e0) {}
   window.fetch = function (input, init) {
     var p = activeProvider();
     try {
@@ -479,6 +480,9 @@
     '.ds-pset-nm{flex:0 0 auto;color:inherit}',
     '.ds-pset-md{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right;opacity:.55;color:inherit}',
     '.ds-pset-ok{color:#3fae73;font-weight:600}',
+    '.ds-pset-test{font-size:11px;opacity:.55;padding:2px 6px;border-radius:6px;border:1px solid rgba(128,128,128,.35);margin-left:4px;flex:0 0 auto}',
+    '.ds-pset-md.good{color:#3fae73!important;opacity:1;font-size:11px}',
+    '.ds-pset-md.err{color:#d9534f!important;opacity:1;font-size:11px}',
     '.ds-pset-del{opacity:.45;padding:0 4px;color:inherit}',
     '.ds-pset-add{display:block;width:100%;margin-top:2px;padding:10px;border-radius:10px;border:1px dashed rgba(128,128,128,.45);background:transparent;color:inherit;opacity:.75;font-size:13px;font-family:inherit}',
     '.ds-pset-form{display:none;margin:8px 0 6px}',
@@ -533,10 +537,11 @@
     var rows = '';
     ps.forEach(function (p) {
       var on = p.id === act.id;
-      var md = on ? (p.id === 'deepseek' ? curModel() : (providerModel(p.id) || curModel())) : ((p.models && p.models[0]) || '');
+      var md = on ? (p.id === 'deepseek' ? curModel() : (providerModel(p.id) || curModel())) : ((p.models && p.models[0]) || (p.type === 'deepseek' ? 'deepseek-flash' : ''));
       rows += '<div class="ds-pset-row" data-pid="' + p.id + '">' +
         '<span class="ds-pset-nm">' + (p.demo ? '🧪 ' : '') + esc(p.name) + '</span>' +
-        '<span class="ds-pset-md">' + esc(md || '') + '</span>' +
+        '<span class="ds-pset-md" data-out="' + p.id + '">' + esc(md || '') + '</span>' +
+        '<span class="ds-pset-test" data-test="' + p.id + '">测试</span>' +
         (on ? '<span class="ds-pset-ok">✓</span>' : '') +
         (!p.builtin && !p.demo ? '<span class="ds-pset-del" data-del="' + p.id + '">✕</span>' : '') +
         '</div>';
@@ -554,6 +559,41 @@
       '<button class="ds-pset-add" type="button">＋ 添加新 API</button>';
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+  function testLabel(s, txt) {
+    if (s >= 200 && s < 300) return '✓ 可用';
+    if (s === 400) return '✓ 可用（400 参数）';
+    if (s === 401 || s === 403) return '✗ ' + s + ' Key 无效';
+    if (s === 404) return '✗ 404 路径不对';
+    if (s === 429) return '✗ 429 限流/额度';
+    return '✗ HTTP ' + s;
+  }
+  function testProvider(pid, rowEl) {
+    var out = rowEl.querySelector('[data-out]');
+    var p = pid === 'deepseek' ? BUILTIN : loadProviders().filter(function (x) { return x.id === pid; })[0];
+    if (!p) return;
+    var key = p.type === 'deepseek' ? (localStorage.getItem('chat-demo:api-key') || '') : p.key;
+    var m = p.type === 'deepseek' ? 'deepseek-flash' : ((p.models && p.models[0]) || '');
+    if (!key) { if (out) { out.textContent = '✗ 没有 Key'; out.className = 'ds-pset-md err'; } return; }
+    if (!m) { if (out) { out.textContent = '✗ 没有模型'; out.className = 'ds-pset-md err'; } return; }
+    if (out) { out.textContent = '测试中…'; out.className = 'ds-pset-md'; }
+    var url, headers, body;
+    if (p.type === 'deepseek') {
+      url = 'https://api.deepseek.com/anthropic/v1/messages';
+      headers = { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' };
+      body = JSON.stringify({ model: m, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] });
+    } else {
+      url = p.base.replace(/\/+$/, '') + '/chat/completions';
+      headers = { 'content-type': 'application/json', 'authorization': 'Bearer ' + key };
+      body = JSON.stringify({ model: m, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1, stream: false });
+    }
+    var f = window.__dsOrigFetch || window.fetch;
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var tm = setTimeout(function () { try { ctrl && ctrl.abort(); } catch (e) {} }, 10000);
+    f(url, { method: 'POST', headers: headers, body: body, mode: 'cors', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) { return r.text().then(function (t) { clearTimeout(tm); return { s: r.status, t: t }; }); })
+      .then(function (res) { if (out) { out.textContent = testLabel(res.s, res.t); out.className = 'ds-pset-md ' + (res.s >= 200 && res.s < 500 && res.s !== 401 && res.s !== 403 ? 'good' : 'err'); } })
+      .catch(function () { clearTimeout(tm); if (out) { out.textContent = '✗ 网络不通'; out.className = 'ds-pset-md err'; } });
+  }
   function bindSettings(el) {
     el.addEventListener('click', function (e) {
       var t = e.target;
@@ -570,6 +610,8 @@
         renderSettings(); refreshPill();
         return;
       }
+      var tb = t.closest ? t.closest('[data-test]') : null;
+      if (tb) { e.preventDefault(); e.stopPropagation(); testProvider(tb.getAttribute('data-test'), tb.parentElement); return; }
       var row = t.closest ? t.closest('[data-pid]') : null;
       if (row) { e.preventDefault(); e.stopPropagation(); switchTo(row.getAttribute('data-pid')); return; }
       var f = el.querySelector('.ds-pset-form');
