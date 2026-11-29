@@ -470,7 +470,24 @@
     '#ds-provider-panel .ds-prov-hint{font-size:11px;color:#77777f;margin:4px 0 8px 72px}',
     '#ds-provider-panel .ds-prov-fbtns{display:flex;gap:8px;margin-top:4px}',
     '#ds-provider-panel .ds-prov-save,#ds-provider-panel .ds-prov-cancel{flex:1;padding:9px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#dcdce0;font-size:13px;font-family:inherit;cursor:pointer}',
-    '#ds-provider-panel .ds-prov-save{background:rgba(120,160,255,.18);border-color:rgba(120,160,255,.35);color:#cddcff}'
+    '#ds-provider-panel .ds-prov-save{background:rgba(120,160,255,.18);border-color:rgba(120,160,255,.35);color:#cddcff}',
+    '.ds-pset{padding:14px 0 4px;border-top:1px solid rgba(128,128,128,.22)}',
+    '.ds-pset-h{font-size:14px;font-weight:500;margin-bottom:2px;color:inherit}',
+    '.ds-pset-sub{font-size:11px;opacity:.5;margin-bottom:10px;color:inherit}',
+    '.ds-pset-row{display:flex;align-items:center;gap:8px;padding:11px 10px;border-radius:10px;background:rgba(128,128,128,.10);margin-bottom:6px;font-size:13px;color:inherit}',
+    '.ds-pset-row:active{background:rgba(128,128,128,.2)}',
+    '.ds-pset-nm{flex:0 0 auto;color:inherit}',
+    '.ds-pset-md{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right;opacity:.55;color:inherit}',
+    '.ds-pset-ok{color:#3fae73;font-weight:600}',
+    '.ds-pset-del{opacity:.45;padding:0 4px;color:inherit}',
+    '.ds-pset-add{display:block;width:100%;margin-top:2px;padding:10px;border-radius:10px;border:1px dashed rgba(128,128,128,.45);background:transparent;color:inherit;opacity:.75;font-size:13px;font-family:inherit}',
+    '.ds-pset-form{display:none;margin:8px 0 6px}',
+    '.ds-pset-form.show{display:block}',
+    '.ds-pset-form label{display:flex;align-items:center;gap:8px;margin:7px 0;font-size:12px;opacity:.6;color:inherit}',
+    '.ds-pset-form label input{flex:1;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.10);color:inherit;font-size:13px;font-family:inherit;outline:none;-webkit-appearance:none;opacity:1}',
+    '.ds-pset-btns{display:flex;gap:8px;margin-top:8px}',
+    '.ds-pset-btns button{flex:1;padding:9px;border-radius:9px;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.10);color:inherit;font-size:13px;font-family:inherit}',
+    '.ds-pset-save{background:rgba(80,128,255,.85)!important;border-color:transparent!important;color:#fff!important;font-weight:500}'
   ].join('\n');
   (function addCss() {
     var s = document.createElement('style');
@@ -480,7 +497,127 @@
   })();
 
   /* ---------- 启动 ---------- */
-  function boot() { mountPill(); }
+  /* ---------- 切换到某供应商 ---------- */
+  function switchTo(pid) {
+    var old = activeProvider();
+    if (old && old.id !== pid) { try { localStorage.setItem(KEY_MODEL + ':' + old.id, curModel()); } catch (e) {} }
+    localStorage.setItem(KEY_ACTIVE, pid);
+    var prov = pid === 'deepseek' ? BUILTIN : loadProviders().filter(function (x) { return x.id === pid; })[0];
+    if (!prov) return;
+    var m = providerModel(pid) || (prov.models && prov.models[0]) || '';
+    if (!m && prov.type === 'deepseek') m = 'deepseek-flash';
+    if (m) {
+      localStorage.setItem(KEY_MODEL, m);
+      if (window.__dsModel) { try { window.__dsModel.set(m); } catch (e2) {} }
+    }
+    refreshPill();
+    renderSettings();
+  }
+
+/* ---------- 设置面板里的区块 ---------- */
+  function findSettingsContent() {
+    var c = document.querySelector('.dialogMain-_85c1b .content-_85c1b');
+    if (c) return c;
+    var els = document.querySelectorAll('div');
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!e.children.length && (e.textContent || '').indexOf('输入 API Key') === 0) return e.parentElement;
+    }
+    return null;
+  }
+  function renderSettings() {
+    var el = document.getElementById('ds-prov-settings');
+    if (!el) return;
+    var ps = [BUILTIN].concat(loadProviders());
+    var act = activeProvider();
+    var rows = '';
+    ps.forEach(function (p) {
+      var on = p.id === act.id;
+      var md = on ? (p.id === 'deepseek' ? curModel() : (providerModel(p.id) || curModel())) : ((p.models && p.models[0]) || '');
+      rows += '<div class="ds-pset-row" data-pid="' + p.id + '">' +
+        '<span class="ds-pset-nm">' + (p.demo ? '🧪 ' : '') + esc(p.name) + '</span>' +
+        '<span class="ds-pset-md">' + esc(md || '') + '</span>' +
+        (on ? '<span class="ds-pset-ok">✓</span>' : '') +
+        (!p.builtin && !p.demo ? '<span class="ds-pset-del" data-del="' + p.id + '">✕</span>' : '') +
+        '</div>';
+    });
+    el.innerHTML = '<div class="ds-pset-h">API 供应商</div>' +
+      '<div class="ds-pset-sub">切换后下一条消息生效 · Key 只在本机</div>' +
+      '<div class="ds-pset-list">' + rows + '</div>' +
+      '<div class="ds-pset-form">' +
+      '<label>名称<input data-f="name" placeholder="Kimi / OpenRouter"></label>' +
+      '<label>Base URL<input data-f="base" placeholder="https://api.moonshot.cn/v1" autocapitalize="off" autocorrect="off"></label>' +
+      '<label>API Key<input data-f="key" type="password" placeholder="sk-…" autocapitalize="off" autocorrect="off"></label>' +
+      '<label>模型<input data-f="models" placeholder="kimi-k2, moonshot-v1-8k"></label>' +
+      '<div class="ds-pset-btns"><button class="ds-pset-save" type="button">保存</button><button class="ds-pset-cancel" type="button">取消</button></div>' +
+      '</div>' +
+      '<button class="ds-pset-add" type="button">＋ 添加新 API</button>';
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+  function bindSettings(el) {
+    el.addEventListener('click', function (e) {
+      var t = e.target;
+      var del = t.closest ? t.closest('[data-del]') : null;
+      if (del) {
+        e.preventDefault(); e.stopPropagation();
+        var id = del.getAttribute('data-del');
+        var p = loadProviders().filter(function (x) { return x.id === id; })[0];
+        if (!p) return;
+        if (!confirm('删除「' + p.name + '」？')) return;
+        var arr = loadProviders().filter(function (x) { return x.id !== id; });
+        saveProviders(arr);
+        if (activeId() === id) { localStorage.setItem(KEY_ACTIVE, 'deepseek'); localStorage.setItem(KEY_MODEL, 'deepseek-flash'); }
+        renderSettings(); refreshPill();
+        return;
+      }
+      var row = t.closest ? t.closest('[data-pid]') : null;
+      if (row) { e.preventDefault(); e.stopPropagation(); switchTo(row.getAttribute('data-pid')); return; }
+      var f = el.querySelector('.ds-pset-form');
+      if (t.closest('.ds-pset-add')) { e.preventDefault(); f.classList.add('show'); var i = f.querySelector('input'); if (i) setTimeout(function () { try { i.focus(); } catch (x) {} }, 60); return; }
+      if (t.closest('.ds-pset-cancel')) { e.preventDefault(); f.classList.remove('show'); return; }
+      if (t.closest('.ds-pset-save')) {
+        e.preventDefault();
+        function val(k) { var x = f.querySelector('[data-f="' + k + '"]'); return x ? (x.value || '').trim() : ''; }
+        var name = val('name') || '自定义 API', base = val('base'), key = val('key');
+        var mlist = val('models').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (!/^https?:\/\//i.test(base)) { alert('Base 需要以 http:// 或 https:// 开头'); return; }
+        if (!key) { alert('请填写 API Key'); return; }
+        if (!mlist.length) { alert('请至少填一个模型 ID'); return; }
+        var id = 'p' + Date.now();
+        var arr = loadProviders();
+        arr.push({ id: id, name: name, base: base.replace(/\/+$/, ''), key: key, models: mlist, type: 'openai' });
+        saveProviders(arr);
+        f.classList.remove('show');
+        switchTo(id);
+      }
+    });
+  }
+  function mountSettings() {
+    var scheduled = false;
+    function inject() {
+      scheduled = false;
+      var content = findSettingsContent();
+      if (!content) return;
+      var el = document.getElementById('ds-prov-settings');
+      if (el && content.contains(el)) { return; }
+      el = document.createElement('div');
+      el.id = 'ds-prov-settings';
+      el.className = 'ds-pset';
+      var anchor = content.children[0];
+      if (anchor && anchor.nextSibling) content.insertBefore(el, anchor.nextSibling); else content.appendChild(el);
+      bindSettings(el);
+      renderSettings();
+    }
+    var obs = new MutationObserver(function () {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(inject, 120);
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    inject();
+  }
+
+  function boot() { mountSettings(); }
   if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot);
 
   window.__dsProvider = {
