@@ -76,6 +76,25 @@
   }
 
   /* ---------- URL / body 归一化 ---------- */
+  var KEY_SYS = 'chat-demo:sysprompt';
+  var SYS_DEFAULT = '该助手为DeepSeek，由深度求索公司创造。';
+  function loadSys() {
+    try {
+      var o = JSON.parse(localStorage.getItem(KEY_SYS) || 'null');
+      if (o && typeof o.text === 'string') return { mode: o.mode === 'append' ? 'append' : (o.mode === 'replace' ? 'replace' : 'none'), text: o.text };
+    } catch (e) {}
+    return { mode: 'none', text: '' };
+  }
+  function saveSys(o) { localStorage.setItem(KEY_SYS, JSON.stringify({ mode: o.mode, text: o.text })); }
+  function applySysPrompt(body) {
+    var cfg = loadSys();
+    if (cfg.mode === 'none' || !cfg.text) return false;
+    var cur = typeof body.system === 'string' ? body.system : '';
+    body.system = cfg.mode === 'append'
+      ? (cur ? cur + '\n\n' + cfg.text : cfg.text)
+      : cfg.text;
+    return true;
+  }
   function normCompletions(base) {
     base = (base || '').trim().replace(/\/+$/, '');
     if (!base) return null;
@@ -111,6 +130,7 @@
       seen[k] = 1;
       out.messages.push({ role: role, content: content });
     }
+    if (typeof body.system === 'string' && body.system) out.messages.push({ role: 'system', content: body.system });
     if (Array.isArray(body.messages)) {
       body.messages.forEach(function (m) {
         if (!m) return;
@@ -243,8 +263,19 @@
   try { window.__dsOrigFetch = of; } catch (e0) {}
   window.fetch = function (input, init) {
     var p = activeProvider();
+    var isPost2Ds = typeof input === 'string' && input.indexOf('api.deepseek.com') >= 0 &&
+      init && (init.method || 'GET').toUpperCase() === 'POST' && typeof init.body === 'string';
     try {
-      if (p.type !== 'deepseek' && typeof input === 'string' && input.indexOf('api.deepseek.com') >= 0 && init && (init.method || 'GET').toUpperCase() === 'POST' && typeof init.body === 'string') {
+      if (isPost2Ds) {
+        var b0 = JSON.parse(init.body);
+        if (b0 && Array.isArray(b0.messages) && applySysPrompt(b0)) {
+          init = Object.assign({}, init);
+          init.body = JSON.stringify(b0);
+        }
+      }
+    } catch (eS) { /* 改不动就按原样发 */ }
+    try {
+      if (p.type !== 'deepseek' && isPost2Ds) {
         var body = JSON.parse(init.body);
         if (body && Array.isArray(body.messages)) {
           var model = currentModelOfActive();
@@ -492,6 +523,11 @@
     '.ds-pset-ok{color:#3fae73;font-weight:600}',
     '.ds-pset-test{font-size:11px;opacity:.55;padding:2px 6px;border-radius:6px;border:1px solid rgba(128,128,128,.35);margin-left:4px;flex:0 0 auto}',
     '.ds-pset-edit{font-size:12px;opacity:.55;padding:1px 5px;margin-left:2px;flex:0 0 auto}',
+    '.ds-pset-systoggle{cursor:pointer}',
+    '.ds-pset-sysmode{font-size:11px;opacity:.55;margin-left:4px}',
+    '.ds-pset-sysbox{display:none;margin-top:4px}',
+    '.ds-pset-sysbox.show{display:block}',
+    '.ds-pset-sysbox textarea{width:100%;box-sizing:border-box;min-height:76px;font:inherit;font-size:13px;padding:8px;border-radius:10px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit}',
     '.ds-pset-md.good{color:#3fae73!important;opacity:1;font-size:11px}',
     '.ds-pset-md.err{color:#d9534f!important;opacity:1;font-size:11px}',
     '.ds-pset-del{opacity:.45;padding:0 4px;color:inherit}',
@@ -574,7 +610,15 @@
       '<label>模型<input data-f="models" placeholder="kimi-k2, moonshot-v1-8k"></label>' +
       '<div class="ds-pset-btns"><button class="ds-pset-save" type="button">保存</button><button class="ds-pset-cancel" type="button">取消</button></div>' +
       '</div>' +
-      '<button class="ds-pset-add" type="button">＋ 添加新 API</button>';
+      '<button class="ds-pset-add" type="button">＋ 添加新 API</button>' +
+      '<div class="ds-pset-h ds-pset-systoggle">系统提示词 <span class="ds-pset-sysmode">' + (loadSys().mode === 'replace' ? '已替换' : loadSys().mode === 'append' ? '已追加' : '默认') + '</span></div>' +
+      '<div class="ds-pset-sysbox' + (el._sysOpen ? ' show' : '') + '">' +
+      '<div class="ds-pset-sub">内置原文：' + SYS_DEFAULT + '　留「默认」就原样发，不额外加东西。</div>' +
+      '<textarea data-sys rows="4" placeholder="写你想要的系统设定，比如：回答简洁，不寒暄。"></textarea>' +
+      '<div class="ds-pset-btns"><button class="ds-pset-sysbtn" data-sysmode="replace" type="button">替换内置</button><button class="ds-pset-sysbtn" data-sysmode="append" type="button">追加到内置</button><button class="ds-pset-sysbtn" data-sysmode="reset" type="button">恢复默认</button></div>' +
+      '</div>';
+    var ta = el.querySelector('[data-sys]');
+    if (ta) ta.value = loadSys().text || '';
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
   function testLabel(s, txt) {
@@ -616,6 +660,20 @@
     el.addEventListener('click', function (e) {
       var t = e.target;
       var f = el.querySelector('.ds-pset-form');
+      if (t.closest('.ds-pset-systoggle')) { e.preventDefault(); el._sysOpen = !el._sysOpen; renderSettings(); return; }
+      var syb = t.closest('[data-sysmode]');
+      if (syb) {
+        e.preventDefault();
+        var mode = syb.getAttribute('data-sysmode');
+        var box = el.querySelector('[data-sys]');
+        var txt = box ? box.value.trim() : '';
+        if (mode === 'reset') { saveSys({ mode: 'none', text: '' }); renderSettings(); return; }
+        if (!txt) { alert('先写点内容'); return; }
+        saveSys({ mode: mode, text: txt });
+        el._sysOpen = true;
+        renderSettings();
+        return;
+      }
       var del = t.closest ? t.closest('[data-del]') : null;
       if (del) {
         e.preventDefault(); e.stopPropagation();
