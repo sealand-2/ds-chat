@@ -184,20 +184,29 @@
         function send(name, obj) { try { ctrl.enqueue(enc.encode(sseEvent(name, obj))); } catch (e) {} }
         function handle(d) {
           if (!d) return;
-          if (d.reasoning_content) {
-            if (!st.thinkOpen) { st.thinkOpen = true; st.thinkIdx = 0; st.textIdx = 1; send('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }); }
-            send('content_block_delta', { type: 'content_block_delta', index: st.thinkIdx, delta: { type: 'thinking_delta', thinking: d.reasoning_content } });
+          var rc = d.reasoning_content || d.reasoning || '';
+          if (!rc && Array.isArray(d.reasoning_details)) {
+            rc = d.reasoning_details.map(function (x) { return (x && (x.text || x.summary || x.content)) || ''; }).join('');
+          }
+          if (!rc && typeof d.thinking === 'string') rc = d.thinking;
+          if (rc) {
+            if (!st.thinkOpen) { st.thinkOpen = true; st.thinkClosed = false; st.thinkIdx = 0; st.textIdx = 1; send('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }); }
+            send('content_block_delta', { type: 'content_block_delta', index: st.thinkIdx, delta: { type: 'thinking_delta', thinking: rc } });
           }
           if (d.content) {
-            if (!st.textOpen) { st.textOpen = true; send('content_block_start', { type: 'content_block_start', index: st.textIdx, content_block: { type: 'text', text: '' } }); }
+            if (!st.textOpen) {
+              if (st.thinkOpen && !st.thinkClosed) { st.thinkClosed = true; send('content_block_stop', { type: 'content_block_stop', index: st.thinkIdx }); }
+              if (!st.textStarted) { st.textStarted = true; if (!st.thinkOpen) { st.textIdx = 0; } }
+              st.textOpen = true; send('content_block_start', { type: 'content_block_start', index: st.textIdx, content_block: { type: 'text', text: '' } });
+            }
             send('content_block_delta', { type: 'content_block_delta', index: st.textIdx, delta: { type: 'text_delta', text: d.content } });
           }
         }
         function finish() {
           if (st.done) return;
           st.done = true;
-          if (st.thinkOpen) send('content_block_stop', { type: 'content_block_stop', index: st.thinkIdx });
-          if (st.textOpen) send('content_block_stop', { type: 'content_block_stop', index: st.textIdx });
+          if (st.thinkOpen && !st.thinkClosed) { st.thinkClosed = true; send('content_block_stop', { type: 'content_block_stop', index: st.thinkIdx }); }
+          if (st.textOpen && !st.textClosed) { st.textClosed = true; send('content_block_stop', { type: 'content_block_stop', index: st.textIdx }); }
           send('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: st.n } });
           send('message_stop', { type: 'message_stop' });
           try { ctrl.close(); } catch (e) {}
@@ -207,6 +216,7 @@
           reader.read().then(function (r) {
             if (r.done) { finish(); return; }
             st.buf += dec.decode(r.value, { stream: true });
+            if (st.buf.indexOf('[DONE]') >= 0) { finish(); return; }
             var parts = st.buf.split('\n');
             st.buf = parts.pop();
             parts.forEach(function (line) {
