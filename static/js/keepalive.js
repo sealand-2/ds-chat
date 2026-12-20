@@ -44,11 +44,24 @@
     return audio;
   }
 
+  /* 静音循环本身会被 iOS 当成一次"媒体播放"：抢系统音频会话、把正在听的歌切走。
+     Safari 16.4+ 有 navigator.audioSession，标成 ambient（混音、不独占）就不打断别的 App。
+     不支持的老系统上退回原来的行为。 */
+  function setSession(ambient) {
+    try {
+      var s = navigator.audioSession;
+      if (!s) return;
+      var want = ambient ? 'ambient' : 'auto';
+      if (s.type !== want) s.type = want;
+    } catch (e) {}
+  }
+
   function start() {
     active++;
     if (active !== 1 || disabled()) return;
     var a = getAudio();
     if (!a) return;
+    setSession(true);
     try {
       var p = a.play();
       if (p && p.catch) p.catch(function () {});
@@ -59,6 +72,7 @@
     active = Math.max(0, active - 1);
     if (active !== 0) return;
     if (audio) { try { audio.pause(); } catch (e) {} }
+    setSession(false);
   }
 
   /* iOS 要求 play() 发生在用户手势里。第一次触摸时先播一下再暂停，等于把元素"解锁"。 */
@@ -67,12 +81,13 @@
     unlocked = true;
     var a = getAudio();
     if (!a) return;
+    setSession(true);
     try {
       var p = a.play();
       if (p && p.then) {
         p.then(function () {
-          if (active === 0) { try { a.pause(); } catch (e) {} }
-        }, function () {});
+          if (active === 0) { try { a.pause(); } catch (e) {}; setSession(false); }
+        }, function () { setSession(false); });
       }
     } catch (e) {}
   }
