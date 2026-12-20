@@ -7,6 +7,14 @@
     var API_RE = /^https:\/\/api\.deepseek\.com\//;
     var IDLE_MS = 75000;
     var KEY = 'chat-demo:last-request';
+    var activeArms = [];
+    function onVis() {
+      var hidden = document.visibilityState === 'hidden';
+      for (var i = 0; i < activeArms.length; i++) {
+        try { if (hidden) activeArms[i].pause(); else activeArms[i].arm(); } catch (e) {}
+      }
+    }
+    if (document.addEventListener) document.addEventListener('visibilitychange', onVis);
     function save(rec) {
       try { window.__lastApiRequest = rec; localStorage.setItem(KEY, JSON.stringify(rec)); } catch (e) {}
     }
@@ -42,7 +50,14 @@
         try { ctrl.abort(new DOMException('连接 DeepSeek 超过 75 秒没有返回任何数据', 'TimeoutError')); }
         catch (e) { ctrl.abort(); }
       }
-      function arm() { clearTimeout(timer); timer = setTimeout(abortTimer, IDLE_MS); }
+      function arm() {
+        clearTimeout(timer);
+        if (document.visibilityState === 'hidden') { timer = 0; return; }
+        timer = setTimeout(abortTimer, IDLE_MS);
+      }
+      var armRec = { arm: arm, pause: function () { clearTimeout(timer); timer = 0; } };
+      activeArms.push(armRec);
+      function drop() { var ix = activeArms.indexOf(armRec); if (ix >= 0) activeArms.splice(ix, 1); }
       if (outer) {
         if (outer.aborted) ctrl.abort();
         else outer.addEventListener('abort', function () { ctrl.abort(); }, { once: true });
@@ -56,14 +71,14 @@
         rec.status = res.status;
         rec.headersMs = Date.now() - started;
         save(rec);
-        if (!res.body) return res;
+        if (!res.body) { drop(); return res; }
         var reader = res.body.getReader();
         var closed = false;
         function pump(controller) {
           reader.read().then(function (r) {
             if (closed) return;
             if (r.done) {
-              closed = true; clearTimeout(timer);
+              closed = true; clearTimeout(timer); drop();
               rec.doneMs = Date.now() - started;
               save(rec);
               controller.close();
@@ -74,7 +89,7 @@
             controller.enqueue(r.value);
             pump(controller);
           }).catch(function (err) {
-            closed = true; clearTimeout(timer);
+            closed = true; clearTimeout(timer); drop();
             rec.failed = true;
             rec.error = String(err && err.message || err);
             rec.elapsedMs = Date.now() - started;
@@ -84,11 +99,11 @@
         }
         var stream = new ReadableStream({
           start: function (controller) { arm(); pump(controller); },
-          cancel: function (reason) { closed = true; clearTimeout(timer); return reader.cancel(reason); }
+          cancel: function (reason) { closed = true; clearTimeout(timer); drop(); return reader.cancel(reason); }
         });
         return new Response(stream, { status: res.status, statusText: res.statusText, headers: res.headers });
       }).catch(function (err) {
-        clearTimeout(timer);
+        clearTimeout(timer); drop();
         if (timedOut) throw new DOMException('连接 DeepSeek 超过 75 秒没有返回任何数据，请检查网络或稍后重试', 'TimeoutError');
         rec.failed = true;
         rec.error = String(err && err.message || err);
@@ -99,7 +114,7 @@
     };
   } catch (e) {}
 })();
-</script><script src="static/js/model-switch2.js?v=4"></script><script src="static/js/memory-compact.js?v=1"></script><script src="static/js/provider-switch.js?v=12"></script><script src="static/js/roles.js?v=2"></script><script defer src="static/js/main.js?v=ios25"></script><link href="static/css/main.css?v=ios20" rel="stylesheet"><script src="static/js/import-ui.js?v=1"></script><link rel="stylesheet" href="static/css/motion.css?v=2"><script src="static/js/pin.js?v=4"></script><script src="static/js/update-check.js?v=1"></script><script src="static/js/search.js?v=3"></script><script src="static/js/follow.js?v=5"></script><script src="static/js/motion.js?v=2"></script>
+</script><script src="static/js/model-switch2.js?v=4"></script><script src="static/js/memory-compact.js?v=1"></script><script src="static/js/provider-switch.js?v=12"></script><script src="static/js/roles.js?v=2"></script><script src="static/js/keepalive.js?v=1"></script><script defer src="static/js/main.js?v=ios25"></script><link href="static/css/main.css?v=ios20" rel="stylesheet"><script src="static/js/import-ui.js?v=1"></script><link rel="stylesheet" href="static/css/motion.css?v=2"><script src="static/js/pin.js?v=4"></script><script src="static/js/update-check.js?v=1"></script><script src="static/js/search.js?v=3"></script><script src="static/js/follow.js?v=5"></script><script src="static/js/motion.js?v=2"></script>
 <link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="static/icon-180.png"><script>
 /* 停用 Service Worker：它会用旧缓存盖住新文件，导致改了什么都不生效 */
 (function(){
