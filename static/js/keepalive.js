@@ -61,6 +61,10 @@
     if (active !== 1 || disabled()) return;
     var a = getAudio();
     if (!a) return;
+    /* 前台时页面不会被冻结，根本不需要出声保活：直接不播，
+       这样既不抢音频会话，也不会在「正在播放」里冒充一个 0:01 的音频。
+       真正切到后台时由 visibilitychange 接手。 */
+    if (!document.hidden) return;
     setSession(true);
     try {
       var p = a.play();
@@ -96,6 +100,23 @@
       document.addEventListener(ev, unlock, { capture: true, passive: true });
     });
   } catch (e) {}
+
+  /* 切后台才保活：隐藏时把静音循环点起来，回前台立刻停掉。 */
+  document.addEventListener('visibilitychange', function () {
+    if (!audio) return;
+    if (document.hidden) {
+      if (active > 0 && !disabled()) {
+        setSession(true);
+        try {
+          var p = audio.play();
+          if (p && p.catch) p.catch(function () {});
+        } catch (e) {}
+      }
+    } else {
+      try { audio.pause(); } catch (e) {}
+      setSession(false);
+    }
+  });
 
   var of = window.fetch.bind(window);
   window.fetch = function (input, init) {
