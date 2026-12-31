@@ -70,45 +70,96 @@
     get lastRewritten() { return lastRewritten; }
   };
 
-  /* ---------- 拉取账户可用模型 ---------- */
+  /* ---------- 拉取账户可用模型（跟随当前供应商） ---------- */
+  function activeTarget() {
+    var p = null;
+    try { p = window.__dsProvider && window.__dsProvider.active && window.__dsProvider.active(); } catch (e) {}
+    if (p && p.type !== 'deepseek' && p.base) {
+      return { id: 'p:' + (p.id || p.base), base: String(p.base).replace(/\/+$/, ''), key: p.key || '' };
+    }
+    return { id: 'deepseek', base: 'https://api.deepseek.com', key: apiKey() };
+  }
+
+  function cachedModels(id) {
+    try {
+      var c = JSON.parse(localStorage.getItem('chat-demo:models:' + id) || 'null');
+      return (c && c.ids && c.ids.length) ? c.ids : null;
+    } catch (e) { return null; }
+  }
+
   function loadRemote() {
-    var k = apiKey();
-    if (!k || fetching) return Promise.resolve(null);
+    var t = activeTarget();
+    var k = t.key;
+    if (!k) { remote = null; if (menu) renderMenu(); return Promise.resolve(null); }
+    if (fetching) return Promise.resolve(null);
+    /* 先上缓存：切供应商时列表立刻就有，再后台刷新最新 */
+    var c = cachedModels(t.id);
+    if (c) { remote = c; if (menu) renderMenu(); }
     fetching = true;
-    return orig('https://api.deepseek.com/models', {
+    return orig(t.base + '/models', {
       method: 'GET',
       headers: { Authorization: 'Bearer ' + k, Accept: 'application/json' }
     }).then(function (r) {
       return r.ok ? r.json() : null;
     }).then(function (j) {
-      var list = (j && j.data) ? j.data.map(function (x) { return x && x.id; }).filter(Boolean) : null;
-      if (list && list.length) { remote = list; if (menu) renderMenu(); }
+      var arr = (j && (j.data || j.models)) || null;
+      var list = arr ? arr.map(function (x) { return typeof x === 'string' ? x : (x && (x.id || x.name)); }).filter(Boolean) : null;
+      if (list && list.length) {
+        remote = list;
+        try { localStorage.setItem('chat-demo:models:' + t.id, JSON.stringify({ ts: Date.now(), ids: list })); } catch (e) {}
+      } else if (!remote) {
+        remote = c;
+      }
+      if (menu) renderMenu();
       return remote;
-    }).catch(function () { return null; })
+    }).catch(function () { return remote; })
       .then(function (v) { fetching = false; return v; });
   }
+
+  /* 供应商切换 → 重新拉模型 */
+  document.addEventListener('ds:provider', function () {
+    remote = null;
+    try { paint(); } catch (e) {}
+    try { loadRemote(); } catch (e) {}
+  });
 
   /* ---------- 胶囊 ---------- */
   var el = null, menu = null, cur0 = cur();
 
   function paint() {
-    if (el) el.textContent = '模型 · ' + cur();
+    if (!el) return;
+    var pn = '';
+    try {
+      var p = window.__dsProvider && window.__dsProvider.active && window.__dsProvider.active();
+      if (p && p.type !== 'deepseek' && p.name) pn = p.name;
+    } catch (e) {}
+    el.textContent = (pn ? pn + ' · ' : '模型 · ') + cur();
   }
 
   function items() {
     var seen = {}, out = [];
+    var custom = false;
+    try {
+      var p0 = window.__dsProvider && window.__dsProvider.active && window.__dsProvider.active();
+      custom = !!(p0 && p0.type !== 'deepseek');
+    } catch (e) {}
     function push(id, note) {
       if (!id || seen[id]) return;
       seen[id] = 1;
       var n = note || '';
-      // 只有 deepseek-flash 支持服务端联网搜索与自动标题
-      if (id !== 'deepseek-flash') n = (n ? n + ' · ' : '') + '无联网';
+      // 只有 deepseek 官方才用「联网搜索」这个词，第三方供应商不背这个锅
+      if (!custom && id !== 'deepseek-flash') n = (n ? n + ' · ' : '') + '无联网';
       out.push({ id: id, note: n });
     }
-    KNOWN.forEach(function (k) { push(k.id, k.note); });
-    if (remote) remote.forEach(function (id) {
-      push(id, KNOWN.some(function (k) { return k.id === id; }) ? '' : '来自账户');
-    });
+    if (custom) {
+      /* 自定义供应商：列表完全来自 /models，像 nanoMuse 一样 */
+      (remote || []).forEach(function (id) { push(id, '来自 API'); });
+    } else {
+      KNOWN.forEach(function (k) { push(k.id, k.note); });
+      if (remote) remote.forEach(function (id) {
+        push(id, KNOWN.some(function (k) { return k.id === id; }) ? '' : '来自账户');
+      });
+    }
     push(cur(), '当前使用');
     return out;
   }
@@ -120,6 +171,45 @@
 
   function renderMenu() {
     if (!menu) return;
+    /* 供应商快捷切换：一个胶囊里换 API */
+    var pbox = menu.querySelector('[data-role=provs]');
+    if (pbox) {
+      pbox.innerHTML = '';
+      var provs = [], activeId = 'deepseek';
+      try { provs = (window.__dsProvider && window.__dsProvider.providers && window.__dsProvider.providers()) || []; } catch (e) {}
+      try { var p0 = window.__dsProvider && window.__dsProvider.active && window.__dsProvider.active(); activeId = (p0 && p0.id) || 'deepseek'; } catch (e) {}
+      /* 内置 DeepSeek 不在 providers() 里，单独补一行 */
+      provs = [{ id: 'deepseek', name: 'DeepSeek', type: 'deepseek' }].concat(provs);
+      provs.forEach(function (p) {
+        var act = p.id === activeId;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.style.cssText = 'display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;' +
+          'padding:10px 14px;border:0;background:' + (act ? 'rgba(77,107,254,.16)' : 'transparent') +
+          ';color:#fff;font-size:13.5px;font-family:inherit;line-height:1.35';
+        var n1 = document.createElement('span');
+        n1.textContent = p.name || p.id;
+        n1.style.cssText = 'font-weight:600;flex:0 0 auto;max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        var n2 = document.createElement('span');
+        n2.textContent = act ? '✓ 当前' : (p.type === 'deepseek' ? '官方直连' : 'OpenAI 兼容');
+        n2.style.cssText = 'font-size:11px;opacity:.5;flex:1 1 auto;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        b.appendChild(n1); b.appendChild(n2);
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (!act && window.__dsProvider && window.__dsProvider.setActive) {
+            try { window.__dsProvider.setActive(p.id); } catch (err) {}
+          }
+          closeMenu(); openMenu();
+        });
+        pbox.appendChild(b);
+      });
+      if (!provs.length) {
+        var pt = document.createElement('div');
+        pt.textContent = '还没配置 API：设置 → API 密钥';
+        pt.style.cssText = 'padding:6px 14px 10px;font-size:11px;opacity:.45';
+        pbox.appendChild(pt);
+      }
+    }
     var list = menu.querySelector('[data-role=list]');
     list.innerHTML = '';
     items().forEach(function (it) {
@@ -164,8 +254,14 @@
     ].join(';');
 
     var head = document.createElement('div');
-    head.textContent = '切换请求档位（后端均为 deepseek-flash）';
-    head.style.cssText = 'padding:11px 14px 6px;font-size:12px;opacity:.5;letter-spacing:.04em';
+    head.textContent = 'API 供应商';
+    head.style.cssText = 'padding:11px 14px 4px;font-size:12px;opacity:.5;letter-spacing:.04em';
+    var provs = document.createElement('div');
+    provs.setAttribute('data-role', 'provs');
+    var mhead = document.createElement('div');
+    mhead.textContent = '模型';
+    mhead.style.cssText = 'padding:9px 14px 4px;font-size:12px;opacity:.5;letter-spacing:.04em;' +
+      'border-top:1px solid rgba(255,255,255,.1)';
     var list = document.createElement('div');
     list.setAttribute('data-role', 'list');
     var foot = document.createElement('button');
@@ -176,12 +272,12 @@
       'font-size:13px;font-family:inherit';
     foot.addEventListener('click', function (e) {
       e.stopPropagation();
-      var v = window.prompt('输入模型 ID（仅这两个真实存在）（改完下次发消息立即生效）', cur());
+      var v = window.prompt('输入模型 ID（例如 gpt-4o-mini / kimi-k2）', cur());
       if (v && v.trim()) set(v.trim());
       closeMenu();
     });
 
-    menu.appendChild(head); menu.appendChild(list); menu.appendChild(foot);
+    menu.appendChild(head); menu.appendChild(provs); menu.appendChild(mhead); menu.appendChild(list); menu.appendChild(foot);
     document.body.appendChild(menu);
     renderMenu();
     loadRemote();
