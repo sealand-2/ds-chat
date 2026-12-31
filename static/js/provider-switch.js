@@ -344,6 +344,7 @@
       '<div class="ds-prov-fl"><span>Base URL</span><input data-f="base" placeholder="https://api.moonshot.cn/v1" autocapitalize="off" autocorrect="off"></div>' +
       '<div class="ds-prov-fl"><span>API Key</span><input data-f="key" type="password" placeholder="sk-…" autocapitalize="off" autocorrect="off"></div>' +
       '<div class="ds-prov-fl"><span>模型</span><input data-f="models" placeholder="kimi-k2, moonshot-v1-8k"></div>' +
+      '<div class="ds-prov-fl"><button class="ds-prov-auto" type="button">⟳ 从 API 获取模型</button></div>' +
       '<div class="ds-prov-hint">Key 只存在本机，不会上传。</div>' +
       '<div class="ds-prov-fbtns"><button class="ds-prov-save" type="button">保存</button><button class="ds-prov-cancel" type="button">取消</button></div>' +
       '</div>' +
@@ -358,6 +359,8 @@
     if (form) {
       form.querySelector('.ds-prov-save').addEventListener('click', function (e) { e.stopPropagation(); saveNewProvider(form); });
       form.querySelector('.ds-prov-cancel').addEventListener('click', function (e) { e.stopPropagation(); form.classList.remove('show'); });
+      var ab = form.querySelector('.ds-prov-auto');
+      if (ab) ab.addEventListener('click', function (e) { e.stopPropagation(); autoModels(form, ab); });
       form.addEventListener('click', function (e) { e.stopPropagation(); });
     }
   }
@@ -538,7 +541,9 @@
     '.ds-pset-form label input{flex:1;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.10);color:inherit;font-size:13px;font-family:inherit;outline:none;-webkit-appearance:none;opacity:1}',
     '.ds-pset-btns{display:flex;gap:8px;margin-top:8px}',
     '.ds-pset-btns button{flex:1;padding:9px;border-radius:9px;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.10);color:inherit;font-size:13px;font-family:inherit}',
-    '.ds-pset-save{background:rgba(80,128,255,.85)!important;border-color:transparent!important;color:#fff!important;font-weight:500}'
+    '.ds-pset-save{background:rgba(80,128,255,.85)!important;border-color:transparent!important;color:#fff!important;font-weight:500}',
+    '.ds-prov-auto,.ds-pset-auto{display:block;width:100%;padding:8px;border-radius:9px;border:1px dashed rgba(128,128,128,.4);background:transparent;color:inherit;opacity:.75;font-size:12.5px;font-family:inherit}',
+    '.ds-prov-auto:disabled,.ds-pset-auto:disabled{opacity:.45}'
   ].join('\n');
   (function addCss() {
     var s = document.createElement('style');
@@ -608,6 +613,7 @@
       '<label>Base URL<input data-f="base" placeholder="https://api.moonshot.cn/v1" autocapitalize="off" autocorrect="off"></label>' +
       '<label>API Key<input data-f="key" type="password" placeholder="sk-…" autocapitalize="off" autocorrect="off"></label>' +
       '<label>模型<input data-f="models" placeholder="kimi-k2, moonshot-v1-8k"></label>' +
+      '<button class="ds-pset-auto" type="button">⟳ 从 API 获取模型</button>' +
       '<div class="ds-pset-btns"><button class="ds-pset-save" type="button">保存</button><button class="ds-pset-cancel" type="button">取消</button></div>' +
       '</div>' +
       '<button class="ds-pset-add" type="button">＋ 添加新 API</button>' +
@@ -715,6 +721,12 @@
         return;
       }
       if (t.closest('.ds-pset-cancel')) { e.preventDefault(); el._editing = null; f.classList.remove('show'); var sb1 = f.querySelector('.ds-pset-save'); if (sb1) sb1.textContent = '保存'; return; }
+      if (t.closest('.ds-pset-auto')) {
+        e.preventDefault();
+        var ab2 = t.closest('.ds-pset-auto');
+        autoModels(f, ab2);
+        return;
+      }
       if (t.closest('.ds-pset-save')) {
         e.preventDefault();
         function val(k) { var x = f.querySelector('[data-f="' + k + '"]'); return x ? (x.value || '').trim() : ''; }
@@ -742,6 +754,7 @@
           el._editing = null;
           f.classList.remove('show');
           renderSettings();
+          try { document.dispatchEvent(new CustomEvent('ds:provider')); } catch (eP) {}
           return;
         }
         var id = 'p' + Date.now();
@@ -752,6 +765,38 @@
       }
     });
   }
+  /* 从 Base URL + Key 直接问 /models，像 nanoMuse 那样自动列出可用模型 */
+  function autoModels(box, btn) {
+    var g = function (k) { var x = box.querySelector('[data-f="' + k + '"]'); return x ? String(x.value || '').trim() : ''; };
+    var base = g('base').replace(/\/+$/, '');
+    var key = g('key');
+    var mi = box.querySelector('[data-f="models"]');
+    if (!base) { btn.textContent = '先填 Base URL'; return; }
+    if (!key) { btn.textContent = '先填 API Key'; return; }
+    var old = btn.textContent;
+    btn.disabled = true; btn.textContent = '获取中…';
+    fetch(base + '/models', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' }
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      var arr = (j && (j.data || j.models)) || [];
+      var ids = arr.map(function (x) { return typeof x === 'string' ? x : (x && (x.id || x.name)); }).filter(Boolean);
+      if (!ids.length) throw new Error('没返回模型');
+      var cur = mi ? String(mi.value || '').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean) : [];
+      ids.forEach(function (id) { if (cur.indexOf(id) < 0) cur.push(id); });
+      if (mi) mi.value = cur.join(', ');
+      btn.textContent = '✓ 已获取 ' + ids.length + ' 个';
+    }).catch(function (e) {
+      btn.textContent = '✗ ' + (e.message || '获取失败');
+    }).then(function () {
+      btn.disabled = false;
+      setTimeout(function () { btn.textContent = old; }, 2400);
+    });
+  }
+
   function normalizeModel() {
     var p = activeProvider();
     if (!p || p.type === 'deepseek' || !p.models || !p.models.length) return;
@@ -785,7 +830,7 @@
     inject();
   }
 
-  function boot() { normalizeModel(); mountSettings(); }
+  function boot() { normalizeModel(); mountSettings(); try { document.addEventListener('ds:provider', function () { try { normalizeModel(); } catch (e) {} }); } catch (e) {} }
   if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot);
 
   window.__dsProvider = {
@@ -793,7 +838,12 @@
     providers: loadProviders,
     add: addProvider,
     remove: deleteProvider,
-    setActive: function (pid) { localStorage.setItem(KEY_ACTIVE, pid); refreshPill(); },
+    setActive: function (pid) {
+      localStorage.setItem(KEY_ACTIVE, pid);
+      refreshPill();
+      /* 通知模型列表：换了供应商，重新问 /models */
+      try { document.dispatchEvent(new CustomEvent('ds:provider')); } catch (e) {}
+    },
     setModel: function (m) { localStorage.setItem(KEY_MODEL, m); refreshPill(); },
     get: currentModelOfActive
   };
