@@ -99,6 +99,37 @@
     return out;
   }
 
+  function sq(s) {
+    return String(s || '').replace(/\s+/g, '').slice(0, 4000);
+  }
+
+  /* 只取某一条回答（连同它上面的提问） */
+  function pickOne(msgs, text) {
+    var t = sq(text);
+    if (!t) return null;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role !== 'assistant') continue;
+      var c = sq(msgs[i].content);
+      if (c !== t && c.indexOf(t) !== 0 && t.indexOf(c) !== 0) continue;
+      var q = null;
+      for (var j = i - 1; j >= 0; j--) {
+        if (msgs[j].role === 'user') { q = msgs[j]; break; }
+      }
+      return q ? [q, msgs[i]] : [msgs[i]];
+    }
+    return null;
+  }
+
+  function modelName() {
+    try {
+      var m = localStorage.getItem('chat-demo:model') || '';
+      if (m) return m;
+      var raw = localStorage.getItem('chat-demo:models') || '';
+      if (raw) { var arr = JSON.parse(raw); if (arr && arr[0]) return String(arr[0]); }
+    } catch (e) {}
+    return 'DeepSeek';
+  }
+
   function normalize() {
     var msgs = LOG.history.slice();
     if (LOG.pending) {
@@ -194,7 +225,9 @@
       used += text.length;
       var pad = 12, inner = maxBubble - pad * 2;
       var lines = wrap(ctx, text, inner);
-      var h = lines.length * LH + pad * 2;
+      var hh = 0;
+      lines.forEach(function (l) { hh += l ? LH : Math.round(LH * 0.42); });
+      var h = hh + pad * 2;
       blocks.push({ role: role, lines: lines, h: h, topGap: role === 'assistant' ? 16 : 0, w: Math.min(maxBubble, Math.max.apply(null, lines.concat(['']).map(function (l) { return ctx.measureText(l).width; }).concat([40])) + pad * 2) , pad: pad, first: idx === 0 });
     });
     return { blocks: blocks, title: title || '对话分享', truncated: truncated };
@@ -214,7 +247,7 @@
   function render(messages, opts) {
     opts = opts || {};
     var L = layout(messages, opts);
-    var headerH = 66, footerH = 58;
+    var headerH = 66, footerH = 74;
     var bodyH = L.blocks.reduce(function (s, b) { return s + b.h + GAP + (b.topGap || 0); }, 0) + (L.truncated ? 30 : 0);
     var H = headerH + bodyH + footerH;
     if (H > 7000) H = 7000;
@@ -259,13 +292,13 @@
       ctx.fillStyle = b.role === 'user' ? '#3d5afe' : '#22232a';
       var r = b.role === 'user' ? [16, 16, 4, 16] : [4, 16, 16, 16];
       roundRect(ctx, x, y, b.w, b.h, r); ctx.fill();
-      if (b.role === 'assistant') {
-        ctx.fillStyle = '#b9b9c4'; ctx.font = '11px ' + FONT;
-        ctx.fillText('助手', PAD + 2, y - 15);
-      }
       ctx.fillStyle = b.role === 'user' ? '#ffffff' : '#e9e9ef';
       ctx.font = FS + 'px ' + FONT;
-      b.lines.forEach(function (ln, i) { ctx.fillText(ln, x + b.pad, y + b.pad + i * LH + 2); });
+      var ty = y + b.pad + 2;
+      b.lines.forEach(function (ln) {
+        if (ln) ctx.fillText(ln, x + b.pad, ty);
+        ty += ln ? LH : Math.round(LH * 0.42);
+      });
       y += b.h + GAP;
     });
     if (L.truncated && y < H - footerH) {
@@ -279,9 +312,20 @@
     ctx.fillStyle = '#6f6f7a'; ctx.font = '11px ' + FONT;
     var d = new Date();
     var pad2 = function (n) { return n < 10 ? '0' + n : n; };
-    ctx.fillText('由 DS Chat 生成 · ' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()), PAD, fy);
-    ctx.textAlign = 'right';
-    ctx.fillText(opts.host || 'sealand-2.github.io/ds-chat', W - PAD, fy);
+    var left = '由 DS Chat 生成 · ' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    ctx.fillText(left, PAD, fy);
+    var host = opts.host || 'sealand-2.github.io/ds-chat';
+    var hostFull = host;
+    var avail = W - PAD * 2 - ctx.measureText(left).width - 18;
+    if (avail > 54) {
+      while (host.length > 6 && ctx.measureText(host).width > avail) host = host.slice(0, -1);
+      if (host !== hostFull) host = host.slice(0, -1) + '…';
+      ctx.textAlign = 'right';
+      ctx.fillText(host, W - PAD, fy);
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#55555f'; ctx.font = '10px ' + FONT;
+    ctx.fillText('内容由 AI 生成，请仔细甄别', W / 2, fy + 20);
     ctx.textAlign = 'left';
 
     return cv;
@@ -316,7 +360,7 @@
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(5,6,9,.95);backdrop-filter:blur(6px);z-index:99998;display:none;flex-direction:column;align-items:center;padding:16px 14px 22px;box-sizing:border-box;overflow:auto';
     var head = document.createElement('div');
     head.style.cssText = 'color:#e8e8ef;font-size:15px;font-weight:600;margin:6px 0 10px;display:flex;width:100%;max-width:420px;align-items:center;justify-content:space-between';
-    head.innerHTML = '<span>分享对话</span>';
+    head.innerHTML = '<span data-title>分享对话</span>';
     var close = document.createElement('button');
     close.textContent = '✕';
     close.style.cssText = 'background:none;border:none;color:#9a9aa6;font-size:18px;cursor:pointer;padding:4px 8px';
@@ -352,16 +396,23 @@
 
   function hide() { if (ov) ov.style.display = 'none'; }
 
-  function open() {
+  function open(opts) {
+    var only = typeof opts === 'string' ? opts : (opts && opts.text) || '';
     var msgs = normalize();
+    if (only) {
+      var pair = pickOne(msgs, only);
+      msgs = pair || [{ role: 'assistant', content: only }];
+    }
     if (!msgs.length) { toast('还没有对话内容可分享'); return; }
     var dead = document.getElementById('ds-share-overlay');
     if (dead && dead !== ov) dead.remove();
     if (!ov) buildOverlay();
     ov.style.display = 'flex';
+    var hd = ov.querySelector('[data-title]');
+    if (hd) hd.textContent = only ? '分享回答' : '分享对话';
     cvWrap.innerHTML = '<div style="color:#7d7d88;font-size:13px;padding:28px;text-align:center">生成中…</div>';
     currentText = msgs.map(function (m) { return (m.role === 'user' ? '我：' : 'AI：') + m.content; }).join('\n\n');
-    var cv = render(msgs, { host: location.host + location.pathname.replace(/index\.html$/, '') });
+    var cv = render(msgs, { model: modelName(), host: location.host + location.pathname.replace(/index\.html$/, '') });
     toBlob(cv).then(function (b) {
       blob = b;
       var url = URL.createObjectURL(b);
@@ -399,20 +450,124 @@
     }
   }
 
-  function mountButton() {
-    if (document.getElementById('ds-share-btn')) return;
-    var b = document.createElement('button');
-    b.id = 'ds-share-btn';
-    b.title = '分享对话';
-    b.innerHTML = '<span style="font-size:15px">↗</span>';
-    b.style.cssText = 'position:fixed;right:14px;bottom:96px;width:44px;height:44px;border-radius:22px;border:1px solid #2c2d35;background:rgba(29,30,36,.92);color:#c9c9d2;opacity:.72;z-index:9997;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,.35);backdrop-filter:blur(8px)';
-    b.onclick = open;
-    document.body.appendChild(b);
+var SHARE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
+
+  /* 找到回答下方的操作行（复制 / 朗读 / 重新生成 那一排） */
+  function findActionRow(node) {
+    var el = node.parentElement;
+    var msg = node.closest('[class*="message-"]') || node.parentElement;
+    for (var d = 0; d < 4 && el; d++) {
+      var cands = el.querySelectorAll('[class*="actions"]');
+      for (var i = 0; i < cands.length; i++) {
+        var c = cands[i];
+        if (!c.querySelector('button') || c.contains(node)) continue;
+        if (!msg.contains(c)) continue;                       // 必须属于同一条消息
+        if (!(node.compareDocumentPosition(c) & 4)) continue;  // 必须在正文之后（Node.DOCUMENT_POSITION_FOLLOWING）
+        return c;
+      }
+      el = el.parentElement;
+    }
+    return null;
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountButton);
-  else mountButton();
-  setTimeout(mountButton, 1200);
+  function makeShareButton(srcBtn, label, onClick) {
+    var b = srcBtn.cloneNode(false);
+    b.setAttribute('data-ds-share', '1');
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.innerHTML = SHARE_ICON;
+    b.addEventListener('click', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      onClick();
+    });
+    return b;
+  }
 
-  window.dsShare = { open: open, _log: LOG, _normalize: normalize, _render: render, _layout: layout, version: VERSION };
+  /* 每条回答加一个分享图标（放在复制 / 重新生成 旁边） */
+  function injectRowButtons() {
+    var nodes = document.querySelectorAll('.ds-assistant-message-main-content');
+    for (var i = 0; i < nodes.length; i++) {
+      (function (node) {
+        if (node.querySelector('[data-ds-share]')) return;
+        var row = findActionRow(node);
+        if (!row || row.querySelector('[data-ds-share]')) return;
+        var trigger = null, src = null;
+        for (var k = 0; k < row.children.length; k++) {
+          var ch = row.children[k];
+          var bb = ch.querySelector ? ch.querySelector('button') : null;
+          if (bb) { trigger = ch; src = bb; break; }
+        }
+        if (!src) return;
+        var sb = makeShareButton(src, '分享回答', function () {
+          var t = (node.innerText || node.textContent || '').trim();
+          if (!t) { toast('这条还没内容'); return; }
+          open({ text: t });
+        });
+        if (trigger) {
+          var wrap = trigger.cloneNode(false);
+          wrap.appendChild(sb);
+          row.appendChild(wrap);
+        } else {
+          row.appendChild(sb);
+        }
+      })(nodes[i]);
+    }
+  }
+
+  /* 顶栏加一个「分享对话」图标（新对话旁边） */
+  function injectHeaderButton() {
+    var anchor = document.querySelector('button[aria-label="开启新对话"]');
+    if (!anchor || !anchor.parentElement) return;
+    var box = anchor.parentElement;
+    if (box.querySelector('[data-ds-share-all]')) return;
+    var nb = makeShareButton(anchor, '分享对话', function () { open(); });
+    nb.setAttribute('data-ds-share-all', '1');
+    box.insertBefore(nb, anchor.nextSibling);
+  }
+
+  var pending = 0;
+  function scheduleInject() {
+    if (pending) return;
+    pending = setTimeout(function () {
+      pending = 0;
+      try { injectRowButtons(); injectHeaderButton(); } catch (e) {}
+    }, 260);
+  }
+
+  function mountUI() {
+    try { injectRowButtons(); injectHeaderButton(); } catch (e) {}
+  }
+
+  function startWatch() {
+    if (!document.body || window.__dsShareObserver) return false;
+    window.__dsShareObserver = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        if (muts[i].addedNodes && muts[i].addedNodes.length) { scheduleInject(); return; }
+        var t = muts[i].target;
+        if (t && t.closest && t.closest('.ds-assistant-message-main-content')) { scheduleInject(); return; }
+      }
+    });
+    window.__dsShareObserver.observe(document.body, { childList: true, subtree: true });
+    setInterval(function () { scheduleInject(); }, 1500);
+    setInterval(function () { try { injectHeaderButton(); } catch (e) {} }, 900);
+    return true;
+  }
+
+  if (!startWatch()) {
+    document.addEventListener('DOMContentLoaded', startWatch);
+    window.addEventListener('load', startWatch);
+    var tries = 0, tick = setInterval(function () {
+      if (startWatch() || ++tries > 40) clearInterval(tick);
+    }, 250);
+  }
+  document.addEventListener('DOMContentLoaded', mountUI);
+  window.addEventListener('load', mountUI);
+  mountUI();
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountUI);
+  else mountUI();
+  setTimeout(mountUI, 800);
+  setTimeout(mountUI, 2000);
+
+  window.dsShare = { open: open, _log: LOG, _normalize: normalize, _pool: pickOne, _inject: injectRowButtons, _head: injectHeaderButton, _render: render, _layout: layout, version: VERSION };
 })();
