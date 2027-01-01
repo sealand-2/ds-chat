@@ -108,6 +108,15 @@
     if (!msgs.length) {
       var d = fromDom();
       if (d.length) msgs = d;
+    } else if (!LOG.pending) {
+      // 请求已结束但没有流式捕获（可能走 XHR）：用最后一条助手 DOM 文本补齐
+      var last = document.querySelector('.ds-assistant-message-main-content');
+      var t = last ? (last.innerText || '').trim() : '';
+      var prev = msgs[msgs.length - 1];
+      if (t && (!prev || prev.role !== 'assistant' || t.length > (prev.content || '').length)) {
+        if (prev && prev.role === 'assistant') prev.content = t;
+        else msgs.push({ role: 'assistant', content: t });
+      }
     }
     // 只保留用户与助手，过滤 system/tool
     msgs = msgs.filter(function (m) { return m.role === 'user' || m.role === 'assistant'; });
@@ -303,6 +312,7 @@
 
   function buildOverlay() {
     ov = document.createElement('div');
+    ov.id = 'ds-share-overlay';
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(5,6,9,.95);backdrop-filter:blur(6px);z-index:99998;display:none;flex-direction:column;align-items:center;padding:16px 14px 22px;box-sizing:border-box;overflow:auto';
     var head = document.createElement('div');
     head.style.cssText = 'color:#e8e8ef;font-size:15px;font-weight:600;margin:6px 0 10px;display:flex;width:100%;max-width:420px;align-items:center;justify-content:space-between';
@@ -345,6 +355,8 @@
   function open() {
     var msgs = normalize();
     if (!msgs.length) { toast('还没有对话内容可分享'); return; }
+    var dead = document.getElementById('ds-share-overlay');
+    if (dead && dead !== ov) dead.remove();
     if (!ov) buildOverlay();
     ov.style.display = 'flex';
     cvWrap.innerHTML = '<div style="color:#7d7d88;font-size:13px;padding:28px;text-align:center">生成中…</div>';
