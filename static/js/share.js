@@ -344,7 +344,8 @@
   }
 
 /* ---------------- 5. 分享界面：选择消息 → 链接 / 图片 ---------------- */
-  var ov, HEAD, BODY, FOOT, titleEl, backBtn, curStage = 'picker';
+  var ov, sheetEl, HEAD, BODY, FOOT, titleEl, backBtn, selAllBtn, selAllDot, curStage = 'picker';
+  var footTitle = null, busy = false;
   var allMsgs = [], sel = [], blob = null, shareUrl = '', currentText = '';
   var LINK_LIMIT = 12000;   // 链接过长会被聊天软件截断，超了就砍最早的消息
 
@@ -425,40 +426,55 @@
   function buildFrame() {
     ov = document.createElement('div');
     ov.id = 'ds-share-overlay';
-    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:99998;display:none;align-items:flex-end;justify-content:center;box-sizing:border-box';
+    ov.style.cssText = 'position:fixed;inset:0;background:#0d0e12;z-index:99998;display:none;justify-content:center;box-sizing:border-box;overflow:hidden';
 
-    var sheet = document.createElement('div');
-    sheet.style.cssText = 'width:100%;max-width:460px;max-height:88vh;background:#111216;border-radius:18px 18px 0 0;display:flex;flex-direction:column;overflow:hidden;padding:14px 14px 0;box-sizing:border-box;box-shadow:0 -16px 44px rgba(0,0,0,.55)';
-    ov.appendChild(sheet);
+    sheetEl = document.createElement('div');
+    sheetEl.style.cssText = 'width:100%;max-width:520px;height:100%;background:#0f1014;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box';
+    ov.appendChild(sheetEl);
 
     HEAD = document.createElement('div');
-    HEAD.style.cssText = 'display:flex;align-items:center;gap:6px;width:100%;flex:none;min-height:32px';
+    HEAD.style.cssText = 'display:flex;align-items:center;gap:10px;width:100%;flex:none;padding:calc(10px + env(safe-area-inset-top)) 15px 8px;box-sizing:border-box';
+
     backBtn = document.createElement('button');
     backBtn.textContent = '‹ 返回';
     backBtn.style.cssText = 'background:none;border:none;color:#8f93a8;font-size:13px;cursor:pointer;padding:2px 4px 2px 0;display:none;flex:none;white-space:nowrap';
     backBtn.onclick = function () { showPicker(); };
+
+    selAllDot = mk('span', 'width:21px;height:21px;border-radius:50%;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;line-height:1;flex:none;border:1.5px solid #4d6bfe;background:#4d6bfe;transition:background .15s,border-color .15s');
+    selAllBtn = document.createElement('button');
+    selAllBtn.style.cssText = 'display:none;align-items:center;gap:9px;background:none;border:none;padding:2px 0;cursor:pointer;flex:none';
+    selAllBtn.appendChild(selAllDot);
+    var selAllLab = mk('span', 'font-size:15px;color:#e9ecf6', '全选');
+    selAllBtn.appendChild(selAllLab);
+
     titleEl = document.createElement('div');
-    titleEl.style.cssText = 'color:#eef0f6;font-size:15px;font-weight:600;flex:1;text-align:center;padding-right:0';
+    titleEl.style.cssText = 'color:#eef0f6;font-size:15px;font-weight:600;flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+
     var close = document.createElement('button');
-    close.textContent = '✕';
-    close.style.cssText = 'background:none;border:none;color:#9a9aa6;font-size:17px;cursor:pointer;padding:4px 2px;flex:none';
+    close.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+    close.style.cssText = 'width:31px;height:31px;border-radius:50%;border:1px solid #34363f;background:none;color:#cfd3de;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0';
     close.onclick = hide;
-    HEAD.appendChild(backBtn); HEAD.appendChild(titleEl); HEAD.appendChild(close);
-    sheet.appendChild(HEAD);
+    HEAD.appendChild(backBtn); HEAD.appendChild(selAllBtn); HEAD.appendChild(titleEl); HEAD.appendChild(close);
+    sheetEl.appendChild(HEAD);
 
     BODY = document.createElement('div');
-    BODY.style.cssText = 'width:100%;flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;padding-top:10px;-webkit-overflow-scrolling:touch';
-    sheet.appendChild(BODY);
+    BODY.style.cssText = 'width:100%;flex:1 1 auto;min-height:0;overflow:auto;box-sizing:border-box';
+    sheetEl.appendChild(BODY);
 
     FOOT = document.createElement('div');
-    FOOT.style.cssText = 'width:100%;flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 0 calc(14px + env(safe-area-inset-bottom))';
-    sheet.appendChild(FOOT);
+    FOOT.style.cssText = 'width:100%;flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 15px calc(14px + env(safe-area-inset-bottom));box-sizing:border-box';
+    sheetEl.appendChild(FOOT);
 
     document.body.appendChild(ov);
     ov.addEventListener('click', function (e) { if (e.target === ov) hide(); });
   }
 
+  function footReset() {
+    FOOT.style.cssText = 'width:100%;flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 15px calc(14px + env(safe-area-inset-bottom));box-sizing:border-box';
+  }
+
   function setFoot(items) {
+    footReset();
     FOOT.innerHTML = '';
     items.forEach(function (it) {
       if (it.text) {
@@ -485,8 +501,13 @@
 
   function setStage(name, title, showBack) {
     curStage = name;
-    titleEl.textContent = title;
+    var pick = name === 'picker';
+    titleEl.textContent = pick ? '' : (title || '');
     backBtn.style.display = showBack ? 'inline-block' : 'none';
+    selAllBtn.style.display = pick ? 'inline-flex' : 'none';
+    BODY.style.cssText = pick
+      ? 'width:100%;flex:1 1 auto;min-height:0;overflow:auto;box-sizing:border-box;padding:0 8px 10px;-webkit-overflow-scrolling:touch'
+      : 'width:100%;flex:1 1 auto;min-height:0;overflow:auto;box-sizing:border-box;padding:12px 15px 10px;-webkit-overflow-scrolling:touch';
     BODY.innerHTML = '';
     ov.style.display = 'flex';
   }
@@ -501,166 +522,197 @@
     }).join('\n\n');
   }
 
-  /* ---- 第 1 步：选消息 ---- */
+/* ---- 第 1 步：选消息（对齐 DeepSeek App：全选 + 勾选列表 + 四个圆形按钮） ---- */
+  var IC_IMAGE = '<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3.2"/><circle cx="8.3" cy="9.5" r="1.4" fill="#fff" stroke="none"/><path d="m4.2 16.4 4.5-4.5 3.6 3.6 2.5-2.5 4.9 4.9"/></svg>';
+  var IC_LINK = '<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 13.7a4.2 4.2 0 0 0 5.9 0l2.6-2.6a4.2 4.2 0 0 0-5.9-5.9L11.5 6.6"/><path d="M13.7 10.3a4.2 4.2 0 0 0-5.9 0l-2.6 2.6a4.2 4.2 0 0 0 5.9 5.9L12.5 13"/></svg>';
+  var IC_WECHAT = '<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.1 4.2c-3.6 0-6.5 2.3-6.5 5.2 0 1.6.9 3.1 2.3 4.1l-.6 2.2 2.5-1.1c.6.1 1.2.2 1.9.2"/><path d="M14.6 9.4c-3 0-5.5 2-5.5 4.5s2.5 4.5 5.5 4.5c.6 0 1.2-.1 1.8-.2l2.3 1.1-.5-2c1.3-.8 2.1-2 2.1-3.4 0-2.5-2.4-4.5-5.4-4.5z"/><circle cx="7.5" cy="7.7" r=".85" fill="#fff" stroke="none"/><circle cx="12.2" cy="7.7" r=".85" fill="#fff" stroke="none"/><circle cx="12.4" cy="13.6" r=".8" fill="#fff" stroke="none"/><circle cx="16.7" cy="13.6" r=".8" fill="#fff" stroke="none"/></svg>';
+  var IC_MORE = '<svg viewBox="0 0 24 24" width="23" height="23" fill="none"><circle cx="5.6" cy="12" r="1.8" fill="#43509e"/><circle cx="12" cy="12" r="1.8" fill="#43509e"/><circle cx="18.4" cy="12" r="1.8" fill="#43509e"/></svg>';
+
+  function shareAction(bg, svg, label, fn) {
+    var b = mk('button', 'flex:1 1 0;min-width:0;background:none;border:none;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;font-family:inherit');
+    var ic = mk('span', 'width:50px;height:50px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:' + bg);
+    ic.innerHTML = svg;
+    var lb = mk('span', 'font-size:11.5px;color:#bdc1d0;line-height:1.2;white-space:nowrap');
+    lb.textContent = label;
+    b.appendChild(ic); b.appendChild(lb);
+    b.onclick = fn;
+    return b;
+  }
+
+  function pickerFoot() {
+    FOOT.style.cssText = 'width:100%;flex:none;background:#15161b;border-radius:18px 18px 0 0;padding:12px 4px calc(9px + env(safe-area-inset-bottom));box-sizing:border-box;box-shadow:0 -12px 32px rgba(0,0,0,.42)';
+    FOOT.innerHTML = '';
+    footTitle = mk('div', 'text-align:center;color:#e9ebf4;font-size:13px;font-weight:600;margin:0 0 13px');
+    var row = mk('div', 'display:flex;align-items:flex-start;gap:2px');
+    row.appendChild(shareAction('#4a89f7', IC_IMAGE, '生成图片', function () { generateImage(); }));
+    row.appendChild(shareAction('#575cf6', IC_LINK, '复制链接', copyLinkFlow));
+    row.appendChild(shareAction('#22bf5b', IC_WECHAT, '分享到微信', wechatFlow));
+    row.appendChild(shareAction('#adb8ee', IC_MORE, '更多分享', moreFlow));
+    FOOT.appendChild(footTitle);
+    FOOT.appendChild(row);
+  }
+
   function showPicker(focusText) {
-    setStage('picker', '分享对话', false);
-    var list = document.createElement('div');
-    list.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding-bottom:4px';
+    setStage('picker', '', false);
+    footTitle = null;
 
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;align-items:center;gap:8px;padding:2px 2px 8px;border-bottom:1px solid #24252d';
-    var box = document.createElement('button');
-    box.style.cssText = 'display:flex;align-items:center;gap:8px;background:none;border:none;color:#dfe1ea;font-size:13px;cursor:pointer;padding:4px 0';
-    var cnt = document.createElement('span');
-    cnt.style.cssText = 'color:#8b8f9f;font-size:12px;margin-left:auto';
-    bar.appendChild(box); bar.appendChild(cnt);
+    var rows = mk('div', 'display:flex;flex-direction:column;gap:2px');
+    BODY.appendChild(rows);
+    var rowEls = [];
 
-    function paint() {
-      var n = 0;
-      for (var i = 0; i < sel.length; i++) if (sel[i]) n++;
-      box.innerHTML = '';
-      var sq = document.createElement('span');
-      var all = n === sel.length;
-      var some = n > 0 && !all;
-      sq.style.cssText = 'width:17px;height:17px;border-radius:5px;border:1.5px solid ' +
-        (n ? '#4d6bfe' : '#4a4b57') + ';background:' + (n ? '#4d6bfe' : 'transparent') +
-        ';display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:11px;line-height:1;flex:none';
-      sq.textContent = all ? '✓' : (some ? '–' : '');
-      var lab = document.createElement('span');
-      lab.textContent = '全选';
-      box.appendChild(sq); box.appendChild(lab);
-      cnt.textContent = '已选 ' + n + ' / ' + sel.length + ' 条';
-      renderRows();
+    function preview(m) {
+      var t = String(m.content || '')
+        .replace(/```[\s\S]*?```/g, ' [代码] ')
+        .replace(/\*\*|__/g, '')
+        .replace(/^#{1,6}\s*/gm, '')
+        .replace(/`/g, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (t.length > 170) t = t.slice(0, 170).replace(/\s+$/, '') + '…';
+      return t || '（空）';
     }
 
-    function allSelected() {
-      for (var i = 0; i < sel.length; i++) if (!sel[i]) return false;
-      return true;
-    }
-    box.onclick = function () {
-      var all = allSelected();
-      for (var i = 0; i < sel.length; i++) sel[i] = !all;
-      paint();
-    };
-
-    var rows = document.createElement('div');
-    rows.style.cssText = 'display:flex;flex-direction:column;gap:8px';
-    list.appendChild(bar); list.appendChild(rows);
-    BODY.appendChild(list);
-
-    function renderRows() {
-      rows.innerHTML = '';
+    function buildRows() {
       allMsgs.forEach(function (m, i) {
-        var isUser = m.role === 'user';
-        var r = document.createElement('div');
-        r.style.cssText = 'display:flex;gap:9px;padding:9px 10px;border-radius:11px;border:1px solid ' +
-          (sel[i] ? '#3c4a86' : '#25262e') + ';background:' + (sel[i] ? 'rgba(77,107,254,.10)' : '#17181d') +
-          ';cursor:pointer;align-items:flex-start';
-        var sq = document.createElement('span');
-        sq.style.cssText = 'width:17px;height:17px;border-radius:5px;border:1.5px solid ' +
-          (sel[i] ? '#4d6bfe' : '#4a4b57') + ';background:' + (sel[i] ? '#4d6bfe' : 'transparent') +
-          ';color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:1px;line-height:1';
-        sq.textContent = sel[i] ? '✓' : '';
-        var body = document.createElement('div');
-        body.style.cssText = 'min-width:0;flex:1';
-        var tag = document.createElement('div');
-        tag.textContent = isUser ? '我' : 'AI';
-        tag.style.cssText = 'font-size:10px;font-weight:700;letter-spacing:.04em;color:' + (isUser ? '#7fa0ff' : '#8f93a8') + ';margin-bottom:3px';
-        var tx = document.createElement('div');
-        tx.textContent = (m.content || '').replace(/```[\s\S]*?```/g, ' [代码] ').replace(/[*`#>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90) || '（空）';
-        tx.style.cssText = 'font-size:13px;color:#cfd2dd;line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical';
-        body.appendChild(tag); body.appendChild(tx);
-        r.appendChild(sq); r.appendChild(body);
-        r.onclick = function () { sel[i] = !sel[i]; paint(); };
-        r.setAttribute('data-i', i);
-        rows.appendChild(r);
-        if (focusText && !isUser) {
-          var a = String(focusText).replace(/\s+/g, '');
-          var b = String(m.content || '').replace(/\s+/g, '');
-          if (b && (b.indexOf(a) === 0 || a.indexOf(b) === 0)) {
-            r.style.outline = '1px solid rgba(77,107,254,.45)';
-          }
+        var r = mk('div', 'display:flex;gap:11px;align-items:flex-start;padding:11px 10px;border-radius:12px;cursor:pointer;transition:background .15s');
+        var dot = mk('span', 'width:21px;height:21px;border-radius:50%;box-sizing:border-box;flex:none;margin-top:2px;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;line-height:1;border:1.5px solid #4a4c58;background:transparent;transition:background .15s,border-color .15s');
+        var tx = mk('div', 'flex:1;min-width:0;font-size:14.5px;line-height:1.62;color:' + (m.role === 'user' ? '#e5e8f3' : '#cdd1de') + ';white-space:pre-wrap;overflow:hidden;max-height:11.4em;word-break:break-word');
+        tx.textContent = preview(m);
+        r.appendChild(dot); r.appendChild(tx);
+        r.onclick = function () { sel[i] = !sel[i]; apply(); };
+        if (focusText && m.role !== 'user') {
+          var a = String(focusText).replace(/\s+/g, ''), b = String(m.content || '').replace(/\s+/g, '');
+          if (a && b && (b.indexOf(a) === 0 || a.indexOf(b) === 0)) r.style.boxShadow = 'inset 0 0 0 1px rgba(77,107,254,.45)';
         }
+        rowEls.push({ el: r, dot: dot });
+        rows.appendChild(r);
       });
     }
 
-    paint();
+    function apply() {
+      var n = 0, all = sel.length > 0;
+      for (var i = 0; i < sel.length; i++) { if (sel[i]) n++; else all = false; }
+      selAllDot.textContent = all ? '✓' : '';
+      selAllDot.style.background = all ? '#4d6bfe' : 'transparent';
+      selAllDot.style.borderColor = all ? '#4d6bfe' : '#4a4c58';
+      if (footTitle) footTitle.textContent = n ? '已选择 ' + n + ' 条消息' : '还没选消息';
+      for (var j = 0; j < rowEls.length; j++) {
+        var on = !!sel[j], o = rowEls[j];
+        o.el.style.background = on ? 'rgba(77,107,254,.09)' : 'transparent';
+        o.dot.textContent = on ? '✓' : '';
+        o.dot.style.background = on ? '#4d6bfe' : 'transparent';
+        o.dot.style.borderColor = on ? '#4d6bfe' : '#4a4c58';
+      }
+    }
+
+    selAllBtn.onclick = function () {
+      var all = sel.length > 0;
+      for (var i = 0; i < sel.length; i++) if (!sel[i]) all = false;
+      for (var j = 0; j < sel.length; j++) sel[j] = !all;
+      apply();
+    };
+
+    buildRows();
     syncText();
-    setFoot([
-      { label: '生成分享链接', primary: true, fn: generateLink },
-      { label: '存为图片', fn: generateImage },
-      { label: '复制纯文字', text: true, fn: function () { syncText(); copyText(currentText, '文字已复制'); } }
-    ]);
+    pickerFoot();
+    apply();
   }
 
-  /* ---- 第 2 步 A：链接 ---- */
-  function previewBox(msgs) {
-    var wrap = mk('div', 'width:100%;max-width:420px;margin-top:14px;padding-top:10px;border-top:1px solid #22232a');
-    wrap.appendChild(mk('div', 'font-size:10.5px;letter-spacing:.1em;color:#63677a;margin-bottom:8px', '内容预览'));
-    var shown = msgs.length > 8 ? msgs.slice(0, 8) : msgs;
-    shown.forEach(function (m) {
-      var isU = m.role === 'user';
-      var line = mk('div', 'display:flex;justify-content:' + (isU ? 'flex-end' : 'flex-start') + ';margin-bottom:6px');
-      var b = mk('div', 'max-width:88%;padding:6px 9px;border-radius:9px;font-size:12px;line-height:1.5;color:' + (isU ? '#fff' : '#ccd0dc') + ';background:' + (isU ? '#3d55cc' : '#1b1c22') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis');
-      var txt = m.content.replace(/\*\*/g, '').replace(/`{1,3}/g, '').replace(/\s+/g, ' ').trim();
-      if (txt.length > 68) txt = txt.slice(0, 68) + '…';
-      b.textContent = txt;
-      line.appendChild(b);
-      wrap.appendChild(line);
-    });
-    if (msgs.length > 8) wrap.appendChild(mk('div', 'font-size:11px;color:#63677a;text-align:center;margin:2px 0 4px', '… 还有 ' + (msgs.length - 8) + ' 条'));
-    return wrap;
-  }
-
-  function generateLink() {
+/* ---- 第 2 步 A：链接 / 微信 / 更多分享 ---- */
+  function withLink(fn) {
     var msgs = picked();
     if (!msgs.length) { toast('先选至少一条消息'); return; }
-    setStage('link', '分享链接', true);
-    footBusy('正在生成链接…');
-    BODY.innerHTML = '<div style="color:#8b8f9f;font-size:13px;padding:30px;text-align:center">正在压缩对话…</div>';
+    if (busy) return;
+    busy = true;
+    var slow = setTimeout(function () { toast('正在生成链接…'); }, 220);
     makeFitted(msgs, 0, 0).then(function (r) {
+      clearTimeout(slow);
+      busy = false;
       shareUrl = r.url;
-      setStage('link', '分享链接', true);
-      var box = document.createElement('div');
-      box.style.cssText = 'width:100%;max-width:420px;background:#14151a;border:1px solid #2a2b34;border-radius:12px;padding:0 12px;height:46px;display:flex;align-items:center;box-sizing:border-box';
-      var ta = document.createElement('input');
-      ta.type = 'text';
-      ta.value = r.url;
-      ta.readOnly = true;
-      ta.style.cssText = 'flex:1;min-width:0;background:none;border:none;outline:none;color:#dfe2ee;font-size:13px;font-family:ui-monospace,Menlo,monospace;text-overflow:ellipsis;padding:0';
-      ta.addEventListener('focus', function () { try { ta.select(); } catch (e) {} });
-      box.appendChild(ta);
-
-      var note = document.createElement('div');
-      note.textContent = '拿到链接的人都能打开看到这段对话 · 内容存在链接里，不会上传服务器';
-      note.style.cssText = 'color:#7c8093;font-size:11px;line-height:1.5;margin:9px 2px 0';
-
-      var meta = document.createElement('div');
-      var kb = Math.max(1, Math.round(r.size / 1024 * 10) / 10);
-      meta.textContent = r.msgs.length + ' 条消息 · 链接 ' + kb + ' KB' +
-        (r.omitted ? ' · 已省略较早的 ' + r.omitted + ' 条' : '');
-      meta.style.cssText = 'color:#7c8093;font-size:11px;margin:6px 2px 0';
-
-      BODY.appendChild(box); BODY.appendChild(note); BODY.appendChild(meta);
-      BODY.appendChild(previewBox(r.msgs));
       syncText();
-      setFoot([
-        { label: '复制链接', primary: true, fn: function () { copyText(shareUrl, '链接已复制'); } },
-        { label: '分享…', fn: doShareUrl }
-      ]);
+      fn(r);
     }, function () {
+      clearTimeout(slow);
+      busy = false;
       toast('生成失败，换个浏览器试试');
-      showPicker();
     });
   }
 
-  function doShareUrl() {
-    if (!shareUrl) return;
-    if (navigator.share) {
-      navigator.share({ title: 'DS Chat 对话', url: shareUrl }).catch(function () {});
-    } else {
-      copyText(shareUrl, '链接已复制');
+  function copyLinkFlow() {
+    withLink(function (r) {
+      copyAttempt(r.url).then(function (ok) {
+        if (ok) toast('链接已复制，粘贴给好友即可');
+        else showLinkStage(r);
+      });
+    });
+  }
+
+  function wechatFlow() {
+    withLink(function (r) {
+      copyAttempt(r.url).then(function (ok) {
+        if (ok) toast('链接已复制，去微信粘贴发送');
+        else showLinkStage(r);
+      });
+    });
+  }
+
+  function moreFlow() {
+    withLink(function (r) {
+      if (navigator.share) {
+        navigator.share({ title: 'DS Chat 对话', url: r.url }).catch(function () {});
+      } else {
+        copyAttempt(r.url).then(function (ok) {
+          toast(ok ? '链接已复制' : '链接：' + r.url);
+        });
+      }
+    });
+  }
+
+  function showLinkStage(r) {
+    setStage('link', '分享链接', true);
+    syncText();
+    var box = mk('div', 'background:#181a20;border:1px solid #262932;border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:8px');
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.readOnly = true;
+    inp.value = r.url;
+    inp.style.cssText = 'flex:1;min-width:0;background:none;border:none;color:#dfe3ee;font-size:12.5px;outline:none;padding:2px 0';
+    inp.onfocus = function () { inp.select(); };
+    var cp = document.createElement('button');
+    cp.textContent = '复制';
+    cp.style.cssText = 'flex:none;background:#4d6bfe;border:none;color:#fff;font-size:12.5px;padding:6px 13px;border-radius:8px;cursor:pointer;font-family:inherit';
+    cp.onclick = function () {
+      copyAttempt(r.url).then(function (ok) { toast(ok ? '链接已复制' : '长按输入框手动复制'); });
+    };
+    box.appendChild(inp); box.appendChild(cp);
+    BODY.appendChild(box);var note = mk('div', 'color:#7e8296;font-size:12px;line-height:1.7;padding:12px 2px 8px');
+    note.innerHTML = '链接自带对话内容，<b style="color:#a7abbb;font-weight:600">不会上传服务器</b>。<br>' + (r.omitted ? '较早的 ' + r.omitted + ' 条消息已省略。' : '共 ' + sel.filter(Boolean).length + ' 条消息。') + (r.gz ? '' : '<br><span style="color:#d9825a">当前浏览器不支持压缩，链接较长。</span>');
+    BODY.appendChild(note);
+
+    var meta = mk('div', 'color:#6b6f80;font-size:11.5px;padding:0 2px 10px', '链接长度 ' + r.url.length + ' 字符');
+    BODY.appendChild(meta);
+
+    var pv = mk('div', 'width:100%;display:flex;flex-direction:column;gap:8px;padding:2px 0 14px');
+    r.msgs.forEach(function (m) {
+      var row = mk('div', 'border-radius:10px;padding:9px 11px;font-size:13px;line-height:1.6;white-space:pre-wrap;word-break:break-word;background:' + (m.role === 'user' ? 'rgba(77,107,254,.13)' : '#171920') + ';color:' + (m.role === 'user' ? '#dfe4f6' : '#c3c7d4') + ';align-self:' + (m.role === 'user' ? 'flex-end' : 'stretch') + ';max-width:' + (m.role === 'user' ? '88%' : '100%'));
+      row.textContent = m.content;
+      pv.appendChild(row);
+    });
+    BODY.appendChild(pv);
+
+    function doShareUrl(u) {
+      if (!u) return;
+      if (navigator.share) navigator.share({ title: 'DS Chat 对话', url: u }).catch(function () {});
+      else copyAttempt(u).then(function (ok) { toast(ok ? '链接已复制' : '请长按链接复制'); });
     }
+
+    setFoot([
+      { label: '复制链接', primary: true, fn: function () {
+          copyAttempt(r.url).then(function (ok) { toast(ok ? '链接已复制' : '长按输入框手动复制'); });
+        } },
+      { label: '系统分享', fn: function () { doShareUrl(r.url); } }
+    ]);
   }
 
   /* ---- 第 2 步 B：图片 ---- */
@@ -713,23 +765,35 @@
     }
   }
 
-  function copyText(s, okMsg) {
-    if (!s) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(s).then(function () { toast(okMsg); },
-                                           function () { legacyCopy(s, okMsg); });
-    } else legacyCopy(s, okMsg);
+  function copyAttempt(s) {
+    return new Promise(function (res) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(s).then(function () { res(true); },
+                                              function () { res(execCopy(s)); });
+      } else res(execCopy(s));
+    });
   }
 
-  function legacyCopy(s, okMsg) {
+  function execCopy(s) {
     var ta = document.createElement('textarea');
     ta.value = s;
+    ta.setAttribute('readonly', '');
     ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
     document.body.appendChild(ta);
     ta.focus(); ta.select();
     var ok = false;
     try { ok = document.execCommand('copy'); } catch (e) {}
     ta.remove();
+    return ok;
+  }
+
+  function copyText(s, okMsg) {
+    if (!s) return;
+    copyAttempt(s).then(function (ok) { toast(ok ? okMsg : '复制失败，长按选中后复制'); });
+  }
+
+  function legacyCopy(s, okMsg) {
+    var ok = execCopy(s);
     toast(ok ? okMsg : '复制失败，长按选中后复制');
   }
 
@@ -873,6 +937,6 @@
     open: open, _log: LOG, _normalize: normalize, _pool: pickOne,
     _inject: injectRowButtons, _head: injectHeaderButton,
     _render: render, _layout: layout, _link: makeFitted,
-    version: '5'
+    version: '6'
   };
 })();
