@@ -343,85 +343,355 @@
     return new Blob([arr], { type: 'image/png' });
   }
 
-  /* ---------------- 5. UI ---------------- */
+/* ---------------- 5. 分享界面：选择消息 → 链接 / 图片 ---------------- */
+  var ov, HEAD, BODY, FOOT, titleEl, backBtn, curStage = 'picker';
+  var allMsgs = [], sel = [], blob = null, shareUrl = '', currentText = '';
+  var LINK_LIMIT = 12000;   // 链接过长会被聊天软件截断，超了就砍最早的消息
+
+  function mk(tag, css, txt) {
+    var n = document.createElement(tag);
+    if (css) n.style.cssText = css;
+    if (txt != null) n.textContent = txt;
+    return n;
+  }
+
   function toast(msg) {
     var t = document.createElement('div');
     t.textContent = msg;
-    t.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:rgba(30,31,38,.96);color:#fff;padding:9px 14px;border-radius:10px;font-size:13px;z-index:99999;box-shadow:0 6px 24px rgba(0,0,0,.4)';
+    t.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:rgba(30,31,38,.96);color:#fff;padding:9px 14px;border-radius:10px;font-size:13px;z-index:99999;box-shadow:0 6px 24px rgba(0,0,0,.4);max-width:80%;text-align:center';
     document.body.appendChild(t);
     setTimeout(function () { t.remove(); }, 1800);
   }
 
-  var ov, cvWrap, blob = null, currentText = '';
+  /* ---- 链接编码：base64url(gzip(json)) ---- */
+  function b64u(bytes) {
+    var s = '', CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    }
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
 
-  function buildOverlay() {
+  function gzipBytes(bytes) {
+    return new Promise(function (res, rej) {
+      try {
+        var stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+        new Response(stream).arrayBuffer().then(function (ab) {
+          res(new Uint8Array(ab));
+        }, rej);
+      } catch (e) { rej(e); }
+    });
+  }
+
+  function shareDir() {
+    return location.origin + location.pathname.replace(/[^/]*$/, '');
+  }
+
+  function encMsgs(msgs, omitted) {
+    var json = JSON.stringify({
+      v: 1,
+      m: modelName(),
+      s: location.host,
+      t: Date.now(),
+      o: omitted || 0,
+      x: msgs.map(function (m) { return [m.role === 'user' ? 'u' : 'a', m.content]; })
+    });
+    var bytes = new TextEncoder().encode(json);
+    var p = (typeof CompressionStream === 'function')
+      ? gzipBytes(bytes).then(function (gz) { return '1' + b64u(gz); },
+                              function () { return '0' + b64u(bytes); })
+      : Promise.resolve('0' + b64u(bytes));
+    return p;
+  }
+
+  function makeLink(msgs, omitted) {
+    return encMsgs(msgs, omitted).then(function (body) {
+      return { url: shareDir() + 'share.html#s=' + body, size: body.length, msgs: msgs, omitted: omitted || 0 };
+    });
+  }
+
+  /* 太长就丢最早的消息，保证链接能被大多数聊天软件完整传递 */
+  function makeFitted(msgs, omitted, depth) {
+    return makeLink(msgs, omitted).then(function (r) {
+      if (r.size <= LINK_LIMIT || msgs.length <= 2 || depth >= 8) return r;
+      var per = Math.max(200, r.size / msgs.length);
+      var cut = Math.max(1, Math.ceil((r.size - LINK_LIMIT) / per));
+      cut = Math.min(cut, msgs.length - 2);
+      return makeFitted(msgs.slice(cut), omitted + cut, depth + 1);
+    });
+  }
+
+  /* ---- 弹层骨架 ---- */
+  function buildFrame() {
     ov = document.createElement('div');
     ov.id = 'ds-share-overlay';
-    ov.style.cssText = 'position:fixed;inset:0;background:rgba(5,6,9,.95);backdrop-filter:blur(6px);z-index:99998;display:none;flex-direction:column;align-items:center;padding:16px 14px 22px;box-sizing:border-box;overflow:auto';
-    var head = document.createElement('div');
-    head.style.cssText = 'color:#e8e8ef;font-size:15px;font-weight:600;margin:6px 0 10px;display:flex;width:100%;max-width:420px;align-items:center;justify-content:space-between';
-    head.innerHTML = '<span data-title>分享对话</span>';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:99998;display:none;align-items:flex-end;justify-content:center;box-sizing:border-box';
+
+    var sheet = document.createElement('div');
+    sheet.style.cssText = 'width:100%;max-width:460px;max-height:88vh;background:#111216;border-radius:18px 18px 0 0;display:flex;flex-direction:column;overflow:hidden;padding:14px 14px 0;box-sizing:border-box;box-shadow:0 -16px 44px rgba(0,0,0,.55)';
+    ov.appendChild(sheet);
+
+    HEAD = document.createElement('div');
+    HEAD.style.cssText = 'display:flex;align-items:center;gap:6px;width:100%;flex:none;min-height:32px';
+    backBtn = document.createElement('button');
+    backBtn.textContent = '‹ 返回';
+    backBtn.style.cssText = 'background:none;border:none;color:#8f93a8;font-size:13px;cursor:pointer;padding:2px 4px 2px 0;display:none;flex:none;white-space:nowrap';
+    backBtn.onclick = function () { showPicker(); };
+    titleEl = document.createElement('div');
+    titleEl.style.cssText = 'color:#eef0f6;font-size:15px;font-weight:600;flex:1;text-align:center;padding-right:0';
     var close = document.createElement('button');
     close.textContent = '✕';
-    close.style.cssText = 'background:none;border:none;color:#9a9aa6;font-size:18px;cursor:pointer;padding:4px 8px';
+    close.style.cssText = 'background:none;border:none;color:#9a9aa6;font-size:17px;cursor:pointer;padding:4px 2px;flex:none';
     close.onclick = hide;
-    head.appendChild(close);
-    ov.appendChild(head);
+    HEAD.appendChild(backBtn); HEAD.appendChild(titleEl); HEAD.appendChild(close);
+    sheet.appendChild(HEAD);
 
-    cvWrap = document.createElement('div');
-    cvWrap.style.cssText = 'width:100%;max-width:420px;border-radius:14px;max-height:52vh;overflow:auto;flex:none;box-shadow:0 10px 40px rgba(0,0,0,.5);background:#15161a';
-    ov.appendChild(cvWrap);
+    BODY = document.createElement('div');
+    BODY.style.cssText = 'width:100%;flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;padding-top:10px;-webkit-overflow-scrolling:touch';
+    sheet.appendChild(BODY);
 
-    var tip = document.createElement('div');
-    tip.textContent = '长按图片可直接保存到相册';
-    tip.style.cssText = 'color:#7d7d88;font-size:11px;margin:8px 0 12px;flex:none'
-    ov.appendChild(tip);
+    FOOT = document.createElement('div');
+    FOOT.style.cssText = 'width:100%;flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 0 calc(14px + env(safe-area-inset-bottom))';
+    sheet.appendChild(FOOT);
 
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;gap:8px;width:100%;max-width:420px;flex:none'
-    var mk = function (label, primary, fn) {
-      var b = document.createElement('button');
-      b.textContent = label;
-      b.style.cssText = 'flex:1;padding:12px 0;border-radius:12px;font-size:14px;font-weight:600;border:1px solid ' + (primary ? '#4d6bfe' : '#33343c') + ';background:' + (primary ? '#4d6bfe' : '#1d1e24') + ';color:' + (primary ? '#fff' : '#c9c9d2') + ';cursor:pointer';
-      b.onclick = fn;
-      return b;
-    };
-    bar.appendChild(mk('分享', true, doShare));
-    bar.appendChild(mk('保存', false, doSave));
-    bar.appendChild(mk('复制文字', false, doCopy));
-    ov.appendChild(bar);
     document.body.appendChild(ov);
     ov.addEventListener('click', function (e) { if (e.target === ov) hide(); });
   }
 
-  function hide() { if (ov) ov.style.display = 'none'; }
-
-  function open(opts) {
-    var only = typeof opts === 'string' ? opts : (opts && opts.text) || '';
-    var msgs = normalize();
-    if (only) {
-      var pair = pickOne(msgs, only);
-      msgs = pair || [{ role: 'assistant', content: only }];
-    }
-    if (!msgs.length) { toast('还没有对话内容可分享'); return; }
-    var dead = document.getElementById('ds-share-overlay');
-    if (dead && dead !== ov) dead.remove();
-    if (!ov) buildOverlay();
-    ov.style.display = 'flex';
-    var hd = ov.querySelector('[data-title]');
-    if (hd) hd.textContent = only ? '分享回答' : '分享对话';
-    cvWrap.innerHTML = '<div style="color:#7d7d88;font-size:13px;padding:28px;text-align:center">生成中…</div>';
-    currentText = msgs.map(function (m) { return (m.role === 'user' ? '我：' : 'AI：') + m.content; }).join('\n\n');
-    var cv = render(msgs, { model: modelName(), host: location.host + location.pathname.replace(/index\.html$/, '') });
-    toBlob(cv).then(function (b) {
-      blob = b;
-      var url = URL.createObjectURL(b);
-      cvWrap.innerHTML = '';
-      var img = document.createElement('img');
-      img.src = url;
-      img.style.cssText = 'display:block;width:100%;height:auto';
-      cvWrap.appendChild(img);
+  function setFoot(items) {
+    FOOT.innerHTML = '';
+    items.forEach(function (it) {
+      if (it.text) {
+        var t = document.createElement('button');
+        t.textContent = it.label;
+        t.style.cssText = 'background:none;border:none;color:#8b8f9f;font-size:12px;cursor:pointer;padding:4px';
+        t.onclick = it.fn;
+        FOOT.appendChild(t);
+        return;
+      }
+      var b = document.createElement('button');
+      b.textContent = it.label;
+      b.style.cssText = 'padding:13px 0;border-radius:12px;font-size:14px;font-weight:600;border:1px solid ' +
+        (it.primary ? '#4d6bfe' : '#33343c') + ';background:' + (it.primary ? '#4d6bfe' : '#1d1e24') +
+        ';color:' + (it.primary ? '#fff' : '#c9c9d2') + ';cursor:pointer;width:100%';
+      b.onclick = it.fn;
+      FOOT.appendChild(b);
     });
+  }
+
+  function footBusy(text) {
+    FOOT.innerHTML = '<div style="text-align:center;color:#8b8f9f;font-size:13px;padding:14px 0">' + text + '</div>';
+  }
+
+  function setStage(name, title, showBack) {
+    curStage = name;
+    titleEl.textContent = title;
+    backBtn.style.display = showBack ? 'inline-block' : 'none';
+    BODY.innerHTML = '';
+    ov.style.display = 'flex';
+  }
+
+  function picked() {
+    return allMsgs.filter(function (m, i) { return sel[i]; });
+  }
+
+  function syncText() {
+    currentText = picked().map(function (m) {
+      return (m.role === 'user' ? '我：' : 'AI：') + m.content;
+    }).join('\n\n');
+  }
+
+  /* ---- 第 1 步：选消息 ---- */
+  function showPicker(focusText) {
+    setStage('picker', '分享对话', false);
+    var list = document.createElement('div');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding-bottom:4px';
+
+    var bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;align-items:center;gap:8px;padding:2px 2px 8px;border-bottom:1px solid #24252d';
+    var box = document.createElement('button');
+    box.style.cssText = 'display:flex;align-items:center;gap:8px;background:none;border:none;color:#dfe1ea;font-size:13px;cursor:pointer;padding:4px 0';
+    var cnt = document.createElement('span');
+    cnt.style.cssText = 'color:#8b8f9f;font-size:12px;margin-left:auto';
+    bar.appendChild(box); bar.appendChild(cnt);
+
+    function paint() {
+      var n = 0;
+      for (var i = 0; i < sel.length; i++) if (sel[i]) n++;
+      box.innerHTML = '';
+      var sq = document.createElement('span');
+      var all = n === sel.length;
+      var some = n > 0 && !all;
+      sq.style.cssText = 'width:17px;height:17px;border-radius:5px;border:1.5px solid ' +
+        (n ? '#4d6bfe' : '#4a4b57') + ';background:' + (n ? '#4d6bfe' : 'transparent') +
+        ';display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:11px;line-height:1;flex:none';
+      sq.textContent = all ? '✓' : (some ? '–' : '');
+      var lab = document.createElement('span');
+      lab.textContent = '全选';
+      box.appendChild(sq); box.appendChild(lab);
+      cnt.textContent = '已选 ' + n + ' / ' + sel.length + ' 条';
+      renderRows();
+    }
+
+    function allSelected() {
+      for (var i = 0; i < sel.length; i++) if (!sel[i]) return false;
+      return true;
+    }
+    box.onclick = function () {
+      var all = allSelected();
+      for (var i = 0; i < sel.length; i++) sel[i] = !all;
+      paint();
+    };
+
+    var rows = document.createElement('div');
+    rows.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+    list.appendChild(bar); list.appendChild(rows);
+    BODY.appendChild(list);
+
+    function renderRows() {
+      rows.innerHTML = '';
+      allMsgs.forEach(function (m, i) {
+        var isUser = m.role === 'user';
+        var r = document.createElement('div');
+        r.style.cssText = 'display:flex;gap:9px;padding:9px 10px;border-radius:11px;border:1px solid ' +
+          (sel[i] ? '#3c4a86' : '#25262e') + ';background:' + (sel[i] ? 'rgba(77,107,254,.10)' : '#17181d') +
+          ';cursor:pointer;align-items:flex-start';
+        var sq = document.createElement('span');
+        sq.style.cssText = 'width:17px;height:17px;border-radius:5px;border:1.5px solid ' +
+          (sel[i] ? '#4d6bfe' : '#4a4b57') + ';background:' + (sel[i] ? '#4d6bfe' : 'transparent') +
+          ';color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:1px;line-height:1';
+        sq.textContent = sel[i] ? '✓' : '';
+        var body = document.createElement('div');
+        body.style.cssText = 'min-width:0;flex:1';
+        var tag = document.createElement('div');
+        tag.textContent = isUser ? '我' : 'AI';
+        tag.style.cssText = 'font-size:10px;font-weight:700;letter-spacing:.04em;color:' + (isUser ? '#7fa0ff' : '#8f93a8') + ';margin-bottom:3px';
+        var tx = document.createElement('div');
+        tx.textContent = (m.content || '').replace(/```[\s\S]*?```/g, ' [代码] ').replace(/[*`#>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90) || '（空）';
+        tx.style.cssText = 'font-size:13px;color:#cfd2dd;line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical';
+        body.appendChild(tag); body.appendChild(tx);
+        r.appendChild(sq); r.appendChild(body);
+        r.onclick = function () { sel[i] = !sel[i]; paint(); };
+        r.setAttribute('data-i', i);
+        rows.appendChild(r);
+        if (focusText && !isUser) {
+          var a = String(focusText).replace(/\s+/g, '');
+          var b = String(m.content || '').replace(/\s+/g, '');
+          if (b && (b.indexOf(a) === 0 || a.indexOf(b) === 0)) {
+            r.style.outline = '1px solid rgba(77,107,254,.45)';
+          }
+        }
+      });
+    }
+
+    paint();
+    syncText();
+    setFoot([
+      { label: '生成分享链接', primary: true, fn: generateLink },
+      { label: '存为图片', fn: generateImage },
+      { label: '复制纯文字', text: true, fn: function () { syncText(); copyText(currentText, '文字已复制'); } }
+    ]);
+  }
+
+  /* ---- 第 2 步 A：链接 ---- */
+  function previewBox(msgs) {
+    var wrap = mk('div', 'width:100%;max-width:420px;margin-top:14px;padding-top:10px;border-top:1px solid #22232a');
+    wrap.appendChild(mk('div', 'font-size:10.5px;letter-spacing:.1em;color:#63677a;margin-bottom:8px', '内容预览'));
+    var shown = msgs.length > 8 ? msgs.slice(0, 8) : msgs;
+    shown.forEach(function (m) {
+      var isU = m.role === 'user';
+      var line = mk('div', 'display:flex;justify-content:' + (isU ? 'flex-end' : 'flex-start') + ';margin-bottom:6px');
+      var b = mk('div', 'max-width:88%;padding:6px 9px;border-radius:9px;font-size:12px;line-height:1.5;color:' + (isU ? '#fff' : '#ccd0dc') + ';background:' + (isU ? '#3d55cc' : '#1b1c22') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis');
+      var txt = m.content.replace(/\*\*/g, '').replace(/`{1,3}/g, '').replace(/\s+/g, ' ').trim();
+      if (txt.length > 68) txt = txt.slice(0, 68) + '…';
+      b.textContent = txt;
+      line.appendChild(b);
+      wrap.appendChild(line);
+    });
+    if (msgs.length > 8) wrap.appendChild(mk('div', 'font-size:11px;color:#63677a;text-align:center;margin:2px 0 4px', '… 还有 ' + (msgs.length - 8) + ' 条'));
+    return wrap;
+  }
+
+  function generateLink() {
+    var msgs = picked();
+    if (!msgs.length) { toast('先选至少一条消息'); return; }
+    setStage('link', '分享链接', true);
+    footBusy('正在生成链接…');
+    BODY.innerHTML = '<div style="color:#8b8f9f;font-size:13px;padding:30px;text-align:center">正在压缩对话…</div>';
+    makeFitted(msgs, 0, 0).then(function (r) {
+      shareUrl = r.url;
+      setStage('link', '分享链接', true);
+      var box = document.createElement('div');
+      box.style.cssText = 'width:100%;max-width:420px;background:#14151a;border:1px solid #2a2b34;border-radius:12px;padding:0 12px;height:46px;display:flex;align-items:center;box-sizing:border-box';
+      var ta = document.createElement('input');
+      ta.type = 'text';
+      ta.value = r.url;
+      ta.readOnly = true;
+      ta.style.cssText = 'flex:1;min-width:0;background:none;border:none;outline:none;color:#dfe2ee;font-size:13px;font-family:ui-monospace,Menlo,monospace;text-overflow:ellipsis;padding:0';
+      ta.addEventListener('focus', function () { try { ta.select(); } catch (e) {} });
+      box.appendChild(ta);
+
+      var note = document.createElement('div');
+      note.textContent = '拿到链接的人都能打开看到这段对话 · 内容存在链接里，不会上传服务器';
+      note.style.cssText = 'color:#7c8093;font-size:11px;line-height:1.5;margin:9px 2px 0';
+
+      var meta = document.createElement('div');
+      var kb = Math.max(1, Math.round(r.size / 1024 * 10) / 10);
+      meta.textContent = r.msgs.length + ' 条消息 · 链接 ' + kb + ' KB' +
+        (r.omitted ? ' · 已省略较早的 ' + r.omitted + ' 条' : '');
+      meta.style.cssText = 'color:#7c8093;font-size:11px;margin:6px 2px 0';
+
+      BODY.appendChild(box); BODY.appendChild(note); BODY.appendChild(meta);
+      BODY.appendChild(previewBox(r.msgs));
+      syncText();
+      setFoot([
+        { label: '复制链接', primary: true, fn: function () { copyText(shareUrl, '链接已复制'); } },
+        { label: '分享…', fn: doShareUrl }
+      ]);
+    }, function () {
+      toast('生成失败，换个浏览器试试');
+      showPicker();
+    });
+  }
+
+  function doShareUrl() {
+    if (!shareUrl) return;
+    if (navigator.share) {
+      navigator.share({ title: 'DS Chat 对话', url: shareUrl }).catch(function () {});
+    } else {
+      copyText(shareUrl, '链接已复制');
+    }
+  }
+
+  /* ---- 第 2 步 B：图片 ---- */
+  function generateImage() {
+    var msgs = picked();
+    if (!msgs.length) { toast('先选至少一条消息'); return; }
+    setStage('image', '分享图片', true);
+    BODY.innerHTML = '<div style="color:#8b8f9f;font-size:13px;padding:30px;text-align:center">生成中…</div>';
+    setFoot([
+      { label: '分享', primary: true, fn: doShareFile },
+      { label: '保存图片', fn: doSave },
+      { label: '长按图片可存相册', text: true, fn: function () { toast('长按图片 → 存储到照片'); } }
+    ]);
+    try {
+      var cv = render(msgs, { model: modelName(), host: location.host + location.pathname.replace(/[^/]*$/, '') });
+      toBlob(cv).then(function (b) {
+        blob = b;
+        var img = document.createElement('img');
+        img.src = URL.createObjectURL(b);
+        img.style.cssText = 'display:block;width:100%;height:auto;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.5);background:#15161a';
+        BODY.innerHTML = '';
+        BODY.appendChild(img);
+        taSelectText(msgs);
+      });
+    } catch (e) { toast('生成失败：' + e.message); showPicker(); }
+  }
+
+  function taSelectText(msgs) {
+    currentText = msgs.map(function (m) {
+      return (m.role === 'user' ? '我：' : 'AI：') + m.content;
+    }).join('\n\n');
   }
 
   function doSave() {
@@ -433,14 +703,7 @@
     toast('已保存');
   }
 
-  function doCopy() {
-    if (!currentText) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(currentText).then(function () { toast('文字已复制'); }, function () { toast('复制失败'); });
-    } else toast('复制不支持');
-  }
-
-  function doShare() {
+  function doShareFile() {
     if (!blob) { toast('图片还没生成好'); return; }
     var file = new File([blob], 'ds-chat.png', { type: 'image/png' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -450,7 +713,44 @@
     }
   }
 
-var SHARE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
+  function copyText(s, okMsg) {
+    if (!s) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(s).then(function () { toast(okMsg); },
+                                           function () { legacyCopy(s, okMsg); });
+    } else legacyCopy(s, okMsg);
+  }
+
+  function legacyCopy(s, okMsg) {
+    var ta = document.createElement('textarea');
+    ta.value = s;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    toast(ok ? okMsg : '复制失败，长按选中后复制');
+  }
+
+  function hide() {
+    if (ov) ov.style.display = 'none';
+    if (curStage === 'link') currentText = '';
+  }
+
+  function open(opts) {
+    var focusText = (typeof opts === 'string' ? opts : (opts && opts.text)) || '';
+    allMsgs = normalize();
+    if (!allMsgs.length) { toast('还没有对话内容可分享'); return; }
+    sel = allMsgs.map(function () { return true; });
+    if (!ov) buildFrame();
+    var dead = document.getElementById('ds-share-overlay');
+    if (dead && dead !== ov) { dead.remove(); ov = null; buildFrame(); }
+    ov.style.display = 'flex';
+    showPicker(focusText);
+  }
+
+  /* ---------------- 6. 入口按钮 ---------------- */var SHARE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
 
   /* 找到回答下方的操作行（复制 / 朗读 / 重新生成 那一排） */
   function findActionRow(node) {
@@ -498,7 +798,7 @@ var SHARE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" st
           if (bb) { trigger = ch; src = bb; break; }
         }
         if (!src) return;
-        var sb = makeShareButton(src, '分享回答', function () {
+        var sb = makeShareButton(src, '分享对话', function () {
           var t = (node.innerText || node.textContent || '').trim();
           if (!t) { toast('这条还没内容'); return; }
           open({ text: t });
@@ -569,5 +869,10 @@ var SHARE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" st
   setTimeout(mountUI, 800);
   setTimeout(mountUI, 2000);
 
-  window.dsShare = { open: open, _log: LOG, _normalize: normalize, _pool: pickOne, _inject: injectRowButtons, _head: injectHeaderButton, _render: render, _layout: layout, version: VERSION };
+  window.dsShare = {
+    open: open, _log: LOG, _normalize: normalize, _pool: pickOne,
+    _inject: injectRowButtons, _head: injectHeaderButton,
+    _render: render, _layout: layout, _link: makeFitted,
+    version: '5'
+  };
 })();
