@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0f1014">
+<title>对话分享 · DS Chat</title>
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="DS Chat">
+<meta property="og:title" content="DS Chat 对话分享">
+<meta property="og:description" content="由 DS Chat 生成的一段 AI 对话，点开即可查看。">
+<meta name="description" content="由 DS Chat 生成的一段 AI 对话。">
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:#0f1014;color:#e8e8ef;
+    font:15px/1.72 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    padding:0 0 40px;padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+  .wrap{max-width:760px;margin:0 auto;padding:0 14px}
+  main{display:block;max-width:760px;margin:0 auto;padding:2px 14px 0}
+  header{position:sticky;top:0;z-index:5;background:rgba(15,16,20,.86);backdrop-filter:blur(12px);
+    -webkit-backdrop-filter:blur(12px);border-bottom:1px solid #1e1f26;
+    padding:calc(10px + env(safe-area-inset-top)) 14px 10px;margin-bottom:18px}
+  header .in{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:10px}
+  .logo{width:26px;height:26px;border-radius:8px;background:#4d6bfe;color:#fff;font-size:13px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;flex:none}
+  header h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.2px}
+  header .sub{font-size:11px;color:#7c7d8a;margin-top:1px}
+  header .go{margin-left:auto;font-size:12px;color:#9aa3d8;text-decoration:none;border:1px solid #2a2c38;
+    padding:6px 11px;border-radius:100px;flex:none}
+  .day{display:flex;justify-content:center;margin:2px 0 20px}
+  .day span{font-size:11px;color:#6e707c;background:#16171d;padding:4px 12px;border-radius:100px}
+  .row{display:flex;margin:0 0 18px}
+  .row.u{justify-content:flex-end}
+  .bubble{max-width:88%;border-radius:16px;padding:11px 14px;word-break:break-word;overflow-wrap:anywhere}
+  .u .bubble{background:#4d6bfe;color:#fff;border-bottom-right-radius:5px}
+  .a .bubble{background:#1a1b22;color:#e6e6ee;border-bottom-left-radius:5px;border:1px solid #23242c}
+  .who{font-size:11px;color:#6e707c;margin:0 0 5px}
+  .u .who{text-align:right}
+  .bubble p{margin:0 0 .7em}
+  .bubble p:last-child{margin-bottom:0}
+  .bubble pre{margin:.6em 0;padding:10px 12px;background:#0d0e12;border:1px solid #24252e;border-radius:10px;
+    overflow-x:auto;font-size:13px;line-height:1.55}
+  .u .bubble pre{background:rgba(0,0,0,.25);border-color:rgba(255,255,255,.18)}
+  .bubble code{font-family:ui-monospace,Menlo,"SF Mono",Consolas,monospace;font-size:.92em;
+    background:rgba(127,127,160,.16);padding:1px 5px;border-radius:5px}
+  .bubble pre code{background:none;padding:0;font-size:13px}
+  .bubble h1,.bubble h2,.bubble h3,.bubble h4{font-size:15px;margin:.9em 0 .5em;font-weight:600}
+  .bubble ul,.bubble ol{margin:.4em 0 .6em;padding-left:1.35em}
+  .bubble li{margin:.18em 0}
+  .bubble a{color:#9db0ff;text-decoration:none;border-bottom:1px solid rgba(157,176,255,.4)}
+  .bubble blockquote{margin:.5em 0;padding:2px 0 2px 12px;border-left:3px solid #343643;color:#b9bac6}
+  .bubble table{border-collapse:collapse;font-size:13px;margin:.5em 0;display:block;overflow-x:auto}
+  .bubble th,.bubble td{border:1px solid #2c2e38;padding:5px 9px;text-align:left}
+  footer{max-width:760px;margin:26px auto 0;padding:16px 14px 0;border-top:1px solid #1c1d24;
+    color:#6b6c78;font-size:11px;text-align:center;line-height:1.9}
+  footer a{color:#8f9bd0;text-decoration:none}
+  .note{max-width:760px;margin:0 auto 16px;padding:9px 12px;border-radius:10px;background:#191a21;
+    border:1px solid #24252e;color:#8a8b98;font-size:12px}
+  .err{max-width:520px;margin:16vh auto;text-align:center;padding:0 22px}
+  .err h2{font-size:16px;margin:0 0 8px}
+  .err p{font-size:13px;color:#86879a;line-height:1.8;margin:0 0 20px}
+  .err a{display:inline-block;background:#4d6bfe;color:#fff;text-decoration:none;padding:10px 20px;
+    border-radius:100px;font-size:14px}
+  .skel{max-width:640px;margin:0 auto;padding:0 14px}
+  .skel i{display:block;height:14px;border-radius:7px;background:#181920;margin:0 0 10px}
+</style>
+</head>
+<body>
+<header>
+  <div class="in">
+    <div class="logo">DS</div>
+    <div>
+      <h1>对话分享</h1>
+      <div class="sub" id="sub">正在载入…</div>
+    </div>
+    <a class="go" id="go" href="#">打开 DS Chat</a>
+  </div>
+</header>
+
+<main id="box"><div class="skel"><i style="width:60%"></i><i style="width:88%"></i><i style="width:72%"></i></div></main>
+
+<footer id="foot" style="display:none">
+  <div id="gen"></div>
+  <div>内容由 AI 生成，请仔细甄别</div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+  var box = document.getElementById('box');
+  var sub = document.getElementById('sub');
+  var foot = document.getElementById('foot');
+
+  function b64uToBytes(s) {
+    s = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  function inflate(bytes) {
+    if (!bytes.length) return Promise.resolve('');
+    if (typeof DecompressionStream !== 'function') return Promise.reject(new Error('no decompression'));
+    var st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(st).text();
+  }
+
+  function decode(raw) {
+    var gz = raw.charAt(0) === '1';
+    var bytes = b64uToBytes(raw.slice(1));
+    if (!gz) return Promise.resolve(new TextDecoder().decode(bytes));
+    return inflate(bytes);
+  }
+
+  /* 极简 Markdown → HTML（先转义，再逐行处理） */
+  function esc(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function inline(s) {
+    return s
+      .replace(/`([^`\n]+)`/g, function (_, c) { return '<code>' + c + '</code>'; })
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]{1,80})\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/(^|[\s（(])(https?:\/\/[^\s<）)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  }
+  function md(src) {
+    var lines = String(src).split('\n'), out = [], i = 0;
+    var para = [], list = null, listTag = 'ul';
+    function flushPara() {
+      if (para.length) { out.push('<p>' + inline(para.join('<br>')) + '</p>'); para = []; }
+    }
+    function flushList() {
+      if (list) { out.push('<' + listTag + '>' + list.join('') + '</' + listTag + '>'); list = null; }
+    }
+    while (i < lines.length) {
+      var ln = lines[i];
+      if (/^\s*```/.test(ln)) {
+        flushPara(); flushList();
+        var buf = [], j = i + 1;
+        while (j < lines.length && !/^\s*```/.test(lines[j])) { buf.push(lines[j]); j++; }
+        out.push('<pre><code>' + esc(buf.join('\n')).replace(/^\n+|\n+$/g, '') + '</code></pre>');
+        i = j + 1; continue;
+      }
+      if (/^\s*$/.test(ln)) { flushPara(); flushList(); i++; continue; }
+      var h = ln.match(/^\s*(#{1,4})\s+(.+)$/);
+      if (h) { flushPara(); flushList(); out.push('<h' + h[1].length + '>' + inline(esc(h[2])) + '</h' + h[1].length + '>'); i++; continue; }
+      var li = ln.match(/^\s*([-*+]|\d+[.)])\s+(.+)$/);
+      if (li) {
+        flushPara();
+        var tag = /\d/.test(li[1]) ? 'ol' : 'ul';
+        if (!list) { list = []; listTag = tag; }
+        list.push('<li>' + inline(esc(li[2])) + '</li>');
+        i++; continue;
+      }
+      if (/^\s*>\s?/.test(ln)) {
+        flushPara(); flushList();
+        var qbuf = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) { qbuf.push(esc(lines[i].replace(/^\s*>\s?/, ''))); i++; }
+        out.push('<blockquote>' + inline(qbuf.join('<br>')) + '</blockquote>');
+        continue;
+      }
+      if (/^\s*\|.*\|\s*$/.test(ln) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+        flushPara(); flushList();
+        var rows = [], hdr = ln.split('|').slice(1, -1);
+        i += 2;
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(lines[i].split('|').slice(1, -1)); i++; }
+        var t = '<table><thead><tr>' + hdr.map(function (c) { return '<th>' + inline(esc(c.trim())) + '</th>'; }).join('') + '</tr></thead><tbody>';
+        rows.forEach(function (r) {
+          t += '<tr>' + r.map(function (c) { return '<td>' + inline(esc(c.trim())) + '</td>'; }).join('') + '</tr>';
+        });
+        out.push(t + '</tbody></table>'); continue;
+      }
+      flushList();
+      para.push(esc(ln));
+      i++;
+    }
+    flushPara(); flushList();
+    return out.join('');
+  }
+
+  function fmtTime(ts) {
+    try {
+      var d = new Date(ts);
+      var p = function (n) { return (n < 10 ? '0' : '') + n; };
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    } catch (e) { return ''; }
+  }
+
+  function fail(msg) {
+    box.innerHTML = '';
+    var d = document.createElement('div');
+    d.className = 'err';
+    d.innerHTML = '<h2>打不开这段对话</h2><p>' + esc(msg) + '</p>';
+    var go2 = document.getElementById('go');
+    if (go2) go2.style.display = 'none';
+    box.appendChild(d);
+    sub.textContent = '链接无效';
+  }
+
+  function render(data) {
+    var msgs = data.x || [];
+    var firstUser = '';
+    for (var i = 0; i < msgs.length; i++) { if (msgs[i][0] === 'u') { firstUser = msgs[i][1]; break; } }
+    if (!firstUser && msgs.length) firstUser = msgs[0][1];
+    document.title = (firstUser ? firstUser.replace(/\s+/g, ' ').slice(0, 26) : '对话') + ' · DS Chat';
+    sub.textContent = (data.m || 'AI 模型') + ' · ' + msgs.length + ' 条消息';
+
+    var frag = document.createDocumentFragment();
+    if (data.o) {
+      var n = document.createElement('div');
+      n.className = 'note';
+      n.textContent = '较早的 ' + data.o + ' 条消息已省略';
+      frag.appendChild(n);
+    }
+    var day = document.createElement('div');
+    day.className = 'day';
+    day.innerHTML = '<span>' + esc(fmtTime(data.t) || '') + '</span>';
+    frag.appendChild(day);
+
+    msgs.forEach(function (m) {
+      var isUser = m[0] === 'u';
+      var row = document.createElement('div');
+      row.className = 'row ' + (isUser ? 'u' : 'a');
+      var b = document.createElement('div');
+      b.className = 'bubble';
+      if (isUser) {
+        var t = document.createElement('div');
+        t.innerHTML = md(m[1]);
+        b.appendChild(t);
+      } else {
+        b.innerHTML = md(m[1]);
+      }
+      row.appendChild(b);
+      frag.appendChild(row);
+    });
+    box.innerHTML = '';
+    box.appendChild(frag);
+    foot.style.display = '';
+    var gen = document.getElementById('gen');
+    gen.textContent = '由 DS Chat 生成 · ' + (fmtTime(data.t) || '');
+    var go = document.getElementById('go');
+    go.textContent = '打开 DS Chat';
+  }
+
+  function boot() {
+    var h = location.hash.replace(/^#/, '');
+    if (h.indexOf('s=') === 0) h = h.slice(2);
+    if (!h) { fail('链接里没有对话内容，可能复制时被截断了。'); return; }
+    decode(h).then(function (txt) {
+      var data = JSON.parse(txt);
+      if (!data || !data.x || !data.x.length) { fail('这段对话是空的。'); return; }
+      render(data);
+    }).catch(function (e) {
+      console.warn('share decode failed:', e);
+      fail('链接不完整或已损坏，请让分享的人重新生成一次。');
+    });
+  }
+
+  window.addEventListener('hashchange', boot);
+  boot();
+})();
+</script>
+</body>
+</html>
