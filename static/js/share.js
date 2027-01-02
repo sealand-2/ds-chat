@@ -154,6 +154,102 @@
     return msgs.filter(function (m) { return (m.content || '').trim(); });
   }
 
+  /* ---------------- 2.5 完整对话（IndexedDB 会话库） ----------------
+     请求体里的历史会被「长对话滚动摘要」裁掉、页面又会虚拟滚动，
+     所以分享列表改为优先读本地会话库，拿到整段对话。            */
+  var FULL = null, FULL_P = null;
+
+  function idbOpen() {
+    return new Promise(function (resolve) {
+      var req;
+      try { req = indexedDB.open('chat-demo'); } catch (e) { return resolve(null); }
+      req.onerror = function () { resolve(null); };
+      req.onblocked = function () { resolve(null); };
+      req.onsuccess = function () { resolve(req.result); };
+    });
+  }
+
+  function sessionMsgs(s) {
+    var out = [];
+    ((s && s.messages) || []).forEach(function (m) {
+      if (!m) return;
+      if (m.role === 'user') {
+        var c = String(m.content == null ? '' : m.content).trim();
+        if (c) out.push({ role: 'user', content: c });
+      } else if (m.role === 'assistant') {
+        var parts = [];
+        (m.blocks || []).forEach(function (b) {
+          if (!b) return;
+          if (b.type === 'code' && b.content) parts.push('```' + (b.lang || '') + '\n' + b.content + '\n```');
+          else if (typeof b.text === 'string' && b.text.trim()) parts.push(b.text.trim());
+        });
+        var text = parts.join('\n\n').trim();
+        if (text) out.push({ role: 'assistant', content: text });
+      }
+    });
+    return out;
+  }
+
+  function pickSession(all) {
+    if (!all || !all.length) return null;
+    var nodes = document.querySelectorAll('.ds-assistant-message-main-content');
+    var tail = nodes.length ? (nodes[nodes.length - 1].innerText || '').trim() : '';
+    var probe = tail.slice(0, 24);
+    var best = null, bestScore = -1;
+    all.forEach(function (s) {
+      var ms = (s && s.messages) || [];
+      var score = ms.length * 0.001;
+      var lastAi = null;
+      for (var i = ms.length - 1; i >= 0; i--) { if (ms[i] && ms[i].role === 'assistant') { lastAi = ms[i]; break; } }
+      var t = lastAi ? ((lastAi.blocks || [])[0] || {}).text || '' : '';
+      if (probe && t && (t.indexOf(probe) >= 0 || probe.indexOf(t.slice(0, 24)) >= 0)) score += 1000;
+      if (score > bestScore) { bestScore = score; best = s; }
+    });
+    return best;
+  }
+
+  function loadFull() {
+    if (FULL) return Promise.resolve(FULL);
+    if (FULL_P) return FULL_P;
+    FULL_P = idbOpen().then(function (db) {
+      if (!db) return null;
+      if (!db.objectStoreNames.contains('sessions')) { try { db.close(); } catch (e) {} return null; }
+      return new Promise(function (resolve) {
+        var tx, rq;
+        try { tx = db.transaction('sessions', 'readonly'); rq = tx.objectStore('sessions').getAll(); }
+        catch (e) { try { db.close(); } catch (e2) {} return resolve(null); }
+        rq.onerror = function () { try { db.close(); } catch (e) {} resolve(null); };
+        rq.onsuccess = function () { var all = rq.result || []; try { db.close(); } catch (e) {} resolve(all); };
+      });
+    }).then(function (all) {
+      var s = pickSession(all);
+      var list = s ? sessionMsgs(s) : [];
+      if (list.length) FULL = list;
+      return FULL;
+    }).catch(function () { return FULL; });
+    return FULL_P;
+  }
+
+  /* 会话库里的最后一条可能还没落库：用请求历史/DOM 的更新内容补齐尾巴 */
+  function mergeTail(list) {
+    var out = list.slice();
+    var hist = normalize();
+    if (!hist.length) return out;
+    var hLast = hist[hist.length - 1];
+    var oLast = out[out.length - 1];
+    if (!oLast) return hist;
+    if (hLast.role === 'assistant' && oLast.role !== 'assistant') out.push(hLast);
+    else if (hLast.role === 'assistant' && oLast.role === 'assistant' && hLast.content.length > oLast.content.length) out[out.length - 1] = hLast;
+    return out;
+  }
+
+  function collectAll() {
+    return loadFull().then(function (list) {
+      if (list && list.length) return mergeTail(list);
+      return normalize();
+    }).catch(function () { return normalize(); });
+  }
+
   /* ---------------- 3. 文本排版 ---------------- */
   var FONT = '-apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
   var MONO = 'ui-monospace, Menlo, "SF Mono", Consolas, monospace';
@@ -276,7 +372,7 @@
     ctx.fillStyle = '#8a8a95'; ctx.font = '11px ' + FONT;
     // 副标题：模型 · 消息数
     ctx.fillStyle = '#8a8a95'; ctx.font = '11px ' + FONT;
-    ctx.fillText((opts.model || 'DeepSeek') + ' · ' + L.blocks.length + ' 条消息', PAD + 36, 44);
+    ctx.fillText((opts.model || 'DeepSeek') + ' · ' + L.blocks.length + ' 条消息' + (opts.page ? ' · ' + opts.page[0] + '/' + opts.page[1] : ''), PAD + 36, 44);
 
     // 分隔
     ctx.strokeStyle = '#26272e'; ctx.lineWidth = 1;
@@ -346,7 +442,7 @@
 /* ---------------- 5. 分享界面：选择消息 → 链接 / 图片 ---------------- */
   var ov, sheetEl, HEAD, BODY, FOOT, titleEl, backBtn, selAllBtn, selAllDot, curStage = 'picker';
   var footTitle = null, busy = false;
-  var allMsgs = [], sel = [], blob = null, shareUrl = '', currentText = '';
+  var allMsgs = [], sel = [], blob = null, blobs = [], shareUrl = '', currentText = '';
   var LINK_LIMIT = 12000;   // 链接过长会被聊天软件截断，超了就砍最早的消息
 
   function mk(tag, css, txt) {
@@ -407,18 +503,29 @@
 
   function makeLink(msgs, omitted) {
     return encMsgs(msgs, omitted).then(function (body) {
-      return { url: shareDir() + 'share.html#s=' + body, size: body.length, msgs: msgs, omitted: omitted || 0 };
+      return { url: shareDir() + 'share.html#s=' + body, size: body.length, gz: body.charAt(0) === '1', msgs: msgs, omitted: omitted || 0 };
     });
   }
 
   /* 太长就丢最早的消息，保证链接能被大多数聊天软件完整传递 */
   function makeFitted(msgs, omitted, depth) {
     return makeLink(msgs, omitted).then(function (r) {
+      r.long = r.size > LINK_LIMIT;
+      return r;
+    });
+  }
+
+  /* 用户主动点「精简链接」才丢最早的消息，直到长度回到舒适区 */
+  function makeCompact(msgs, dropped, depth) {
+    dropped = dropped || 0;
+    return makeLink(msgs, dropped).then(function (r) {
+      r.long = r.size > LINK_LIMIT;
+      r.compact = true;
       if (r.size <= LINK_LIMIT || msgs.length <= 2 || depth >= 8) return r;
       var per = Math.max(200, r.size / msgs.length);
       var cut = Math.max(1, Math.ceil((r.size - LINK_LIMIT) / per));
       cut = Math.min(cut, msgs.length - 2);
-      return makeFitted(msgs.slice(cut), omitted + cut, depth + 1);
+      return makeCompact(msgs.slice(cut), dropped + cut, depth + 1);
     });
   }
 
@@ -529,10 +636,10 @@
   var IC_MORE = '<svg viewBox="0 0 24 24" width="23" height="23" fill="none"><circle cx="5.6" cy="12" r="1.8" fill="#43509e"/><circle cx="12" cy="12" r="1.8" fill="#43509e"/><circle cx="18.4" cy="12" r="1.8" fill="#43509e"/></svg>';
 
   function shareAction(bg, svg, label, fn) {
-    var b = mk('button', 'flex:1 1 0;min-width:0;background:none;border:none;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;font-family:inherit');
-    var ic = mk('span', 'width:50px;height:50px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:' + bg);
+    var b = mk('button', 'flex:1 1 0;min-width:0;background:none;border:none;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;font-family:inherit');
+    var ic = mk('span', 'width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:' + bg);
     ic.innerHTML = svg;
-    var lb = mk('span', 'font-size:11.5px;color:#bdc1d0;line-height:1.2;white-space:nowrap');
+    var lb = mk('span', 'font-size:9.5px;color:#bdc1d0;line-height:1.2;white-space:nowrap');
     lb.textContent = label;
     b.appendChild(ic); b.appendChild(lb);
     b.onclick = fn;
@@ -540,10 +647,10 @@
   }
 
   function pickerFoot() {
-    FOOT.style.cssText = 'width:100%;flex:none;background:#15161b;border-radius:18px 18px 0 0;padding:12px 4px calc(9px + env(safe-area-inset-bottom));box-sizing:border-box;box-shadow:0 -12px 32px rgba(0,0,0,.42)';
+    FOOT.style.cssText = 'width:100%;flex:none;background:#15161b;border-radius:18px 18px 0 0;padding:8px 4px calc(9px + env(safe-area-inset-bottom));box-sizing:border-box;box-shadow:0 -12px 32px rgba(0,0,0,.42)';
     FOOT.innerHTML = '';
-    footTitle = mk('div', 'text-align:center;color:#e9ebf4;font-size:13px;font-weight:600;margin:0 0 13px');
-    var row = mk('div', 'display:flex;align-items:flex-start;gap:2px');
+    footTitle = mk('div', 'text-align:center;color:#e9ebf4;font-size:13px;font-weight:600;margin:2px 0 6px');
+    var row = mk('div', 'display:flex;align-items:flex-start;gap:8px;width:100%;max-width:300px;margin:0 auto');
     row.appendChild(shareAction('#4a89f7', IC_IMAGE, '生成图片', function () { generateImage(); }));
     row.appendChild(shareAction('#575cf6', IC_LINK, '复制链接', copyLinkFlow));
     row.appendChild(shareAction('#22bf5b', IC_WECHAT, '分享到微信', wechatFlow));
@@ -552,15 +659,25 @@
     FOOT.appendChild(row);
   }
 
-  function showPicker(focusText) {
+  function showPicker(focusText, loading) {
     setStage('picker', '', false);
     footTitle = null;
 
     var rows = mk('div', 'display:flex;flex-direction:column;gap:2px');
     BODY.appendChild(rows);
-    var rowEls = [];
+    if (loading) {
+      var ph = mk('div', 'padding:44px 10px;text-align:center;font-size:13.5px;color:#8b90a2');
+      ph.id = 'ds-share-loading';
+      ph.textContent = '正在读取完整对话…';
+      rows.appendChild(ph);
+    }
+    var rowEls = [];   // 稀疏数组，索引 = 消息序号（只渲染到屏幕附近的那些）
+    var cache = [];
+    var CHUNK = 18;
+    var rendered = 0;
 
-    function preview(m) {
+    function preview(m, i) {
+      if (cache[i] != null) return cache[i];
       var t = String(m.content || '')
         .replace(/```[\s\S]*?```/g, ' [代码] ')
         .replace(/\*\*|__/g, '')
@@ -570,24 +687,51 @@
         .replace(/\n{3,}/g, '\n\n')
         .trim();
       if (t.length > 170) t = t.slice(0, 170).replace(/\s+$/, '') + '…';
-      return t || '（空）';
+      cache[i] = t || '（空）';
+      return cache[i];
     }
 
-    function buildRows() {
-      allMsgs.forEach(function (m, i) {
-        var r = mk('div', 'display:flex;gap:11px;align-items:flex-start;padding:11px 10px;border-radius:12px;cursor:pointer;transition:background .15s');
-        var dot = mk('span', 'width:21px;height:21px;border-radius:50%;box-sizing:border-box;flex:none;margin-top:2px;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;line-height:1;border:1.5px solid #4a4c58;background:transparent;transition:background .15s,border-color .15s');
-        var tx = mk('div', 'flex:1;min-width:0;font-size:14.5px;line-height:1.62;color:' + (m.role === 'user' ? '#e5e8f3' : '#cdd1de') + ';white-space:pre-wrap;overflow:hidden;max-height:11.4em;word-break:break-word');
-        tx.textContent = preview(m);
-        r.appendChild(dot); r.appendChild(tx);
-        r.onclick = function () { sel[i] = !sel[i]; apply(); };
-        if (focusText && m.role !== 'user') {
-          var a = String(focusText).replace(/\s+/g, ''), b = String(m.content || '').replace(/\s+/g, '');
-          if (a && b && (b.indexOf(a) === 0 || a.indexOf(b) === 0)) r.style.boxShadow = 'inset 0 0 0 1px rgba(77,107,254,.45)';
-        }
-        rowEls.push({ el: r, dot: dot });
-        rows.appendChild(r);
-      });
+    function buildRow(i) {
+      var m = allMsgs[i];
+      var user = m.role === 'user';
+      var r = mk('div', 'display:flex;gap:10px;align-items:flex-start;padding:7px 10px;border-radius:14px;cursor:pointer;transition:background .15s');
+      var dot = mk('span', 'width:21px;height:21px;border-radius:50%;box-sizing:border-box;flex:none;margin-top:8px;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;line-height:1;border:1.5px solid #4a4c58;background:transparent;transition:background .15s,border-color .15s');
+      var wrap = mk('div', 'flex:1;min-width:0;display:flex');
+      var tx = mk('div', 'box-sizing:border-box;padding:10px 14px;border-radius:16px;font-size:14.5px;line-height:1.62;white-space:pre-wrap;overflow:hidden;word-break:break-word;' +
+        (user
+          ? 'align-self:flex-end;margin-left:auto;max-width:min(85%,26rem);background:rgba(77,107,254,.13);border:1px solid #2a2f4a;border-bottom-right-radius:5px;color:#fff'
+          : 'align-self:flex-start;max-width:85%;background:#171920;border:1px solid #23252f;border-bottom-left-radius:5px;color:#cdd1de'));
+      tx.textContent = preview(m, i);
+      wrap.appendChild(tx);
+      r.appendChild(dot); r.appendChild(wrap);
+      r.onclick = function () { sel[i] = !sel[i]; apply(); };
+      if (focusText && m.role !== 'user') {
+        var a = String(focusText).replace(/\s+/g, ''), b = String(m.content || '').replace(/\s+/g, '');
+        if (a && b && (b.indexOf(a) === 0 || a.indexOf(b) === 0)) r.style.boxShadow = 'inset 0 0 0 1px rgba(77,107,254,.45)';
+      }
+      rowEls[i] = { el: r, dot: dot };
+      return r;
+    }
+
+    var sentinel = mk('div', 'height:1px');
+    var io = window.IntersectionObserver ? new IntersectionObserver(function (ents) {
+      for (var k = 0; k < ents.length; k++) if (ents[k].isIntersecting) { pump(); return; }
+    }, { root: BODY, rootMargin: '600px 0px' }) : null;
+
+    function pump() {
+      if (rendered >= allMsgs.length) { if (io) io.disconnect(); return; }
+      var frag = document.createDocumentFragment();
+      var end = Math.min(rendered + CHUNK, allMsgs.length);
+      for (var i = rendered; i < end; i++) frag.appendChild(buildRow(i));
+      rows.insertBefore(frag, sentinel);
+      rendered = end;
+      apply();
+      if (rendered >= allMsgs.length) {
+        if (io) io.disconnect();
+        if (sentinel.parentNode) sentinel.remove();
+      } else if (!io) {
+        setTimeout(pump, 16);
+      }
     }
 
     function apply() {
@@ -596,9 +740,11 @@
       selAllDot.textContent = all ? '✓' : '';
       selAllDot.style.background = all ? '#4d6bfe' : 'transparent';
       selAllDot.style.borderColor = all ? '#4d6bfe' : '#4a4c58';
-      if (footTitle) footTitle.textContent = n ? '已选择 ' + n + ' 条消息' : '还没选消息';
+      if (footTitle) footTitle.textContent = n ? '已选 ' + n + ' / ' + sel.length + ' 条' : '还没选消息';
       for (var j = 0; j < rowEls.length; j++) {
-        var on = !!sel[j], o = rowEls[j];
+        var o = rowEls[j];
+        if (!o) continue;
+        var on = !!sel[j];
         o.el.style.background = on ? 'rgba(77,107,254,.09)' : 'transparent';
         o.dot.textContent = on ? '✓' : '';
         o.dot.style.background = on ? '#4d6bfe' : 'transparent';
@@ -613,10 +759,11 @@
       apply();
     };
 
-    buildRows();
+    rows.appendChild(sentinel);
     syncText();
     pickerFoot();
-    apply();
+    pump();
+    if (io && sentinel.parentNode && rendered < allMsgs.length) io.observe(sentinel);
   }
 
 /* ---- 第 2 步 A：链接 / 微信 / 更多分享 ---- */
@@ -642,10 +789,26 @@
   function copyLinkFlow() {
     withLink(function (r) {
       copyAttempt(r.url).then(function (ok) {
-        if (ok) toast('链接已复制，粘贴给好友即可');
+        if (ok) toast(r.long ? '链接已复制（较长，个别 App 可能截断）' : '链接已复制，粘贴给好友即可');
         else showLinkStage(r);
       });
     });
+  }
+
+  /* 结果页上的「精简 / 恢复全部」 */
+  function relayLink(compact) {
+    var msgs = picked();
+    if (!msgs.length) { toast('先选至少一条消息'); return; }
+    if (busy) return;
+    busy = true;
+    toast(compact ? '正在精简…' : '正在恢复全部…');
+    var p = compact ? makeCompact(msgs, 0, 0) : makeFitted(msgs, 0, 0);
+    p.then(function (r) {
+      busy = false;
+      shareUrl = r.url;
+      syncText();
+      showLinkStage(r);
+    }, function () { busy = false; toast('生成失败，换个浏览器试试'); });
   }
 
   function wechatFlow() {
@@ -686,8 +849,21 @@
       copyAttempt(r.url).then(function (ok) { toast(ok ? '链接已复制' : '长按输入框手动复制'); });
     };
     box.appendChild(inp); box.appendChild(cp);
-    BODY.appendChild(box);var note = mk('div', 'color:#7e8296;font-size:12px;line-height:1.7;padding:12px 2px 8px');
-    note.innerHTML = '链接自带对话内容，<b style="color:#a7abbb;font-weight:600">不会上传服务器</b>。<br>' + (r.omitted ? '较早的 ' + r.omitted + ' 条消息已省略。' : '共 ' + sel.filter(Boolean).length + ' 条消息。') + (r.gz ? '' : '<br><span style="color:#d9825a">当前浏览器不支持压缩，链接较长。</span>');
+    BODY.appendChild(box);
+    if (r.long) {
+      var warn = mk('div', 'display:flex;align-items:center;gap:10px;background:rgba(217,130,90,.1);border:1px solid rgba(217,130,90,.28);border-radius:12px;padding:11px 12px;margin:10px 0 0');
+      var wt = mk('div', 'flex:1;min-width:0;font-size:12px;line-height:1.6;color:#e2a37c',
+        r.compact ? ('已精简为最近 ' + r.msgs.length + ' 条，省略最早 ' + (r.omitted || 0) + ' 条。')
+                  : ('链接含全部 ' + r.msgs.length + ' 条消息，' + r.url.length + ' 字符。个别 App 会截断超长链接。'));
+      var wb = document.createElement('button');
+      wb.textContent = r.compact ? '恢复全部' : '精简';
+      wb.style.cssText = 'flex:none;background:none;border:1px solid rgba(217,130,90,.5);color:#e2a37c;font-size:12px;padding:6px 12px;border-radius:9px;cursor:pointer;font-family:inherit';
+      wb.onclick = function () { relayLink(!r.compact); };
+      warn.appendChild(wt); warn.appendChild(wb);
+      BODY.appendChild(warn);
+    }
+    var note = mk('div', 'color:#7e8296;font-size:12px;line-height:1.7;padding:12px 2px 8px');
+    note.innerHTML = '链接自带对话内容，<b style="color:#a7abbb;font-weight:600">不会上传服务器</b>。<br>' + (r.omitted ? '较早的 ' + r.omitted + ' 条消息已省略（共加载 ' + r.msgs.length + ' 条）。' : '共 ' + r.msgs.length + ' 条消息。') + (r.gz ? '' : '<br><span style="color:#d9825a">当前浏览器不支持压缩，链接较长。</span>');
     BODY.appendChild(note);
 
     var meta = mk('div', 'color:#6b6f80;font-size:11.5px;padding:0 2px 10px', '链接长度 ' + r.url.length + ' 字符');
@@ -716,28 +892,72 @@
   }
 
   /* ---- 第 2 步 B：图片 ---- */
+  var PAGE_BODY = 5200;   // 每页正文最大高度（px），超出的消息自动排到下一页
+
+  function paginate(msgs) {
+    var L = layout(msgs, { budget: 1e9 });
+    var pages = [], start = 0, acc = 0;
+    for (var i = 0; i < L.blocks.length; i++) {
+      var b = L.blocks[i];
+      var bh = b.h + GAP + (b.topGap || 0);
+      if (i > start && acc + bh > PAGE_BODY) { pages.push(msgs.slice(start, i)); start = i; acc = 0; }
+      acc += bh;
+    }
+    if (start < msgs.length) pages.push(msgs.slice(start));
+    return pages.length ? pages : [msgs];
+  }
+
   function generateImage() {
     var msgs = picked();
     if (!msgs.length) { toast('先选至少一条消息'); return; }
     setStage('image', '分享图片', true);
-    BODY.innerHTML = '<div style="color:#8b8f9f;font-size:13px;padding:30px;text-align:center">生成中…</div>';
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px';
+    var tip = document.createElement('div');
+    tip.style.cssText = 'color:#8b8f9f;font-size:13px;padding:30px;text-align:center';
+    tip.textContent = '生成中…';
+    wrap.appendChild(tip);
+    BODY.appendChild(wrap);
     setFoot([
       { label: '分享', primary: true, fn: doShareFile },
       { label: '保存图片', fn: doSave },
       { label: '长按图片可存相册', text: true, fn: function () { toast('长按图片 → 存储到照片'); } }
     ]);
-    try {
-      var cv = render(msgs, { model: modelName(), host: location.host + location.pathname.replace(/[^/]*$/, '') });
+    blobs = [];
+    var pages;
+    try { pages = paginate(msgs); } catch (e) { toast('生成失败：' + e.message); return showPicker(); }
+    var total = pages.length;
+
+    function next(k) {
+      if (k >= total) {
+        if (tip.parentNode) tip.remove();
+        if (total > 1) {
+          var note = document.createElement('div');
+          note.style.cssText = 'color:#8b8f9f;font-size:12px;line-height:1.6;text-align:center;padding:0 4px 4px';
+          note.textContent = '共 ' + total + ' 页，分享时会一起发出';
+          wrap.insertBefore(note, wrap.firstChild);
+        }
+        taSelectText(msgs);
+        return;
+      }
+      var pageMsgs = pages[k];
+      var cv = render(pageMsgs, { model: modelName(), host: location.host + location.pathname.replace(/[^/]*$/, ''), page: [k + 1, total] });
       toBlob(cv).then(function (b) {
-        blob = b;
+        blobs[k] = b;
+        if (total > 1) {
+          var lbl = document.createElement('div');
+          lbl.style.cssText = 'font-size:11.5px;color:#7d8296;text-align:center;padding:2px 0';
+          lbl.textContent = '第 ' + (k + 1) + ' / ' + total + ' 页 · ' + pageMsgs.length + ' 条';
+          wrap.appendChild(lbl);
+        }
         var img = document.createElement('img');
         img.src = URL.createObjectURL(b);
         img.style.cssText = 'display:block;width:100%;height:auto;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.5);background:#15161a';
-        BODY.innerHTML = '';
-        BODY.appendChild(img);
-        taSelectText(msgs);
+        wrap.appendChild(img);
+        setTimeout(function () { next(k + 1); }, 12);
       });
-    } catch (e) { toast('生成失败：' + e.message); showPicker(); }
+    }
+    next(0);
   }
 
   function taSelectText(msgs) {
@@ -747,19 +967,26 @@
   }
 
   function doSave() {
-    if (!blob) { toast('图片还没生成好'); return; }
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'ds-chat-' + Date.now() + '.png';
-    a.click();
-    toast('已保存');
+    var list = (blobs && blobs.length) ? blobs : (blob ? [blob] : []);
+    if (!list.length) { toast('图片还没生成好'); return; }
+    list.forEach(function (b, i) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = 'ds-chat-' + Date.now() + (list.length > 1 ? '-' + (i + 1) : '') + '.png';
+      a.click();
+    });
+    toast(list.length > 1 ? '已保存 ' + list.length + ' 张' : '已保存');
   }
 
   function doShareFile() {
-    if (!blob) { toast('图片还没生成好'); return; }
-    var file = new File([blob], 'ds-chat.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: '对话分享' }).catch(function () {});
+    var list = (blobs && blobs.length) ? blobs : (blob ? [blob] : []);
+    if (!list.length) { toast('图片还没生成好'); return; }
+    var ts = Date.now();
+    var files = list.map(function (b, i) {
+      return new File([b], 'ds-chat-' + ts + (list.length > 1 ? '-' + (i + 1) : '') + '.png', { type: 'image/png' });
+    });
+    if (navigator.canShare && navigator.canShare({ files: files })) {
+      navigator.share({ files: files, title: '对话分享' }).catch(function () {});
     } else {
       doSave();
     }
@@ -804,14 +1031,37 @@
 
   function open(opts) {
     var focusText = (typeof opts === 'string' ? opts : (opts && opts.text)) || '';
-    allMsgs = normalize();
-    if (!allMsgs.length) { toast('还没有对话内容可分享'); return; }
-    sel = allMsgs.map(function () { return true; });
     if (!ov) buildFrame();
     var dead = document.getElementById('ds-share-overlay');
     if (dead && dead !== ov) { dead.remove(); ov = null; buildFrame(); }
     ov.style.display = 'flex';
-    showPicker(focusText);
+    // 先用请求历史里的消息把面板撑起来（几乎瞬开），再异步补全整段对话
+    allMsgs = normalize();
+    sel = allMsgs.map(function () { return true; });
+    showPicker(focusText, !allMsgs.length);
+    if (allMsgs.length) {
+      collectAll().then(function (list) {
+        if (!list || !list.length) { setReady(); return; }
+        if (list.length === allMsgs.length && list[list.length - 1].content === allMsgs[allMsgs.length - 1].content) { setReady(); return; }
+        if (curStage !== 'picker') return;   // 用户已经选完/切走了，别把人拉回来
+        allMsgs = list;
+        sel = allMsgs.map(function () { return true; });
+        showPicker(focusText);
+      });
+    } else {
+      collectAll().then(function (list) {
+        if (!list || !list.length) { toast('还没有对话内容可分享'); hide(); return; }
+        if (curStage !== 'picker') return;
+        allMsgs = list;
+        sel = allMsgs.map(function () { return true; });
+        showPicker(focusText);
+      });
+    }
+  }
+
+  function setReady() {
+    var r = document.getElementById('ds-share-loading');
+    if (r) r.remove();
   }
 
   /* ---------------- 6. 入口按钮 ---------------- */var SHARE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
